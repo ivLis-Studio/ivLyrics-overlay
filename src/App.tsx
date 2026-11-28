@@ -458,7 +458,6 @@ function App() {
   const [track, setTrack] = useState<TrackInfo | null>(null);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [_isSynced, setIsSynced] = useState<boolean>(true);
-  const [progress, setProgress] = useState<number>(0);
   const [playbackClock] = useState(() => new PlaybackClock());
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [remaining, setRemaining] = useState<number>(Infinity);
@@ -602,12 +601,6 @@ function App() {
     return () => clearTimeout(timer);
   }, [shouldHide, isSettingsWindow]);
 
-  // The settings window and fully transparent overlay do not interpolate.
-  // Keep the anchor while hidden so visibility resumes at the current time.
-  useEffect(() => {
-    if (!isSettingsWindow) playbackClock.setPlayback(progress, isPlaying);
-  }, [playbackClock, progress, isPlaying, isSettingsWindow]);
-
   useEffect(() => {
     playbackClock.setNextChange(nextLineStart);
   }, [playbackClock, nextLineStart]);
@@ -706,7 +699,9 @@ function App() {
         }
       }
 
-      setProgress(progressData.position);
+      // Feed the clock directly: a React state update here re-rendered the
+      // whole overlay for every sender report, even when no line changed.
+      if (!isSettingsWindow) playbackClock.setPlayback(progressData.position, progressData.isPlaying);
       setIsPlaying(progressData.isPlaying);
       if (progressData.remaining !== undefined) {
         setRemaining(progressData.remaining);
@@ -748,7 +743,7 @@ function App() {
       pendingLyricsDataRef.current = null;
       progressTrackUriRef.current = null;
       clearDisplayedLyrics();
-      setProgress(0);
+      playbackClock.setPlayback(0, false);
       setIsPlaying(false);
       if (progressData) applyProgressData(progressData);
       if (lyricsData) receiveLyricsData(lyricsData);

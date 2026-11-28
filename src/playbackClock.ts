@@ -47,10 +47,25 @@ export class PlaybackClock {
   getPosition = () => this.position;
 
   setPlayback(position: number, playing: boolean) {
-    this.anchor = position;
-    this.anchoredAt = this.scheduler.now();
+    const now = this.scheduler.now();
+    const current = this.currentPosition(now);
+    let next = position;
+    if (this.playing && playing) {
+      const drift = position - current;
+      // Sender positions are quantized and arrive slightly late. A small
+      // backwards correction used to rewind the line lookup for one frame,
+      // which flashed the previous line. Let the local clock free-run across
+      // those reports and only re-anchor on a real seek or a forward jump.
+      if (drift > -2000 && drift < 250) next = current;
+    } else if (this.playing && !playing && position < current && position > current - 2000) {
+      // A pause report also arrives late; keep the interpolated position
+      // instead of rewinding the last line as playback stops.
+      next = current;
+    }
+    this.anchor = next;
+    this.anchoredAt = now;
     this.playing = playing;
-    this.publish(position);
+    this.publish(next);
     // A new anchor moves the next line start in time.
     if (!playing || !this.everyFrame) this.cancelFrame();
     this.schedule();
