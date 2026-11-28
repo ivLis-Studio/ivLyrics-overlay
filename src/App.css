@@ -379,25 +379,42 @@ body {
 
 .karaoke-char--done,
 .karaoke-text-run-segment--done {
-  color: transparent;
-  background-color: var(--lyrics-color-active, var(--active-color, #1db954));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--lyrics-color-active, var(--active-color, #1db954));
+  -webkit-text-fill-color: currentColor;
 }
 
+/* WebKitGTK can lose glyphs that are painted with background-clip: text.
+   Keep the real glyph in the inactive colour and overlay a masked copy for
+   the sung part instead; the line then stays readable at every fill value. */
 .karaoke-char--active,
 .karaoke-text-run-segment--active {
-  color: transparent;
-  background-image: linear-gradient(var(--karaoke-gradient-direction, to right),
-      var(--lyrics-color-active, var(--active-color, #1db954)) 0,
-      var(--lyrics-color-active, var(--active-color, #1db954)) var(--karaoke-char-fill-soft-start, var(--karaoke-char-fill, 0%)),
-      var(--lyrics-color-inactive, var(--text-color, #ffffff)) var(--karaoke-char-fill-soft-end, var(--karaoke-char-fill, 0%)),
-      var(--lyrics-color-inactive, var(--text-color, #ffffff)) 100%);
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  position: relative;
+  color: var(--lyrics-color-inactive, var(--text-color, #ffffff));
+  -webkit-text-fill-color: currentColor;
+}
+
+.karaoke-char--active::after,
+.karaoke-text-run-segment--active::after {
+  content: attr(data-karaoke-fill);
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--karaoke-glyph-bleed-x, 0.16em);
+  right: var(--karaoke-glyph-bleed-x, 0.16em);
+  color: var(--lyrics-color-active, var(--active-color, #1db954));
+  -webkit-text-fill-color: currentColor;
+  white-space: pre;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(var(--karaoke-gradient-direction, to right),
+      #000 0,
+      #000 var(--karaoke-char-fill-soft-start, var(--karaoke-char-fill, 0%)),
+      transparent var(--karaoke-char-fill-soft-end, var(--karaoke-char-fill, 0%)),
+      transparent 100%);
+  mask-image: linear-gradient(var(--karaoke-gradient-direction, to right),
+      #000 0,
+      #000 var(--karaoke-char-fill-soft-start, var(--karaoke-char-fill, 0%)),
+      transparent var(--karaoke-char-fill-soft-end, var(--karaoke-char-fill, 0%)),
+      transparent 100%);
 }
 
 .karaoke-text-run-space {
@@ -406,12 +423,8 @@ body {
 
 .karaoke-line.is-complete .karaoke-char,
 .karaoke-line.is-complete .karaoke-text-run-segment {
-  color: transparent;
-  background-image: none;
-  background-color: var(--lyrics-color-active, var(--active-color, #1db954));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--lyrics-color-active, var(--active-color, #1db954));
+  -webkit-text-fill-color: currentColor;
 }
 
 .karaoke-part-subline {

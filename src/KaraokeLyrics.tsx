@@ -37,7 +37,7 @@ interface KaraokeLyricsProps {
 const PRE_SPACE_MIN_DURATION_MS = 45;
 const PRE_SPACE_NEXT_CHAR_RATIO = 0.7;
 const PRE_SPACE_MAX_DURATION_MS = 120;
-const FILL_STEPS = 25;
+const FILL_STEPS = 100;
 const BOUNCE_MAX_CHAR_DISTANCE = 3;
 const NO_WORD_WRAP_SCRIPT_REGEX = /[\u3040-\u30ff\uff66-\uff9f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f\u0e80-\u0eff\u1780-\u17ff\u1000-\u109f]/u;
 const RTL_STRONG_CHAR_REGEX = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/u;
@@ -338,8 +338,8 @@ const renderTextRun = (
                 : Math.round(
                     applyFillCorrectionCurve(
                         (position - segment.startTime) / Math.max(1, segment.endTime - segment.startTime)
-                    ) * 25
-                ) * 4;
+                    ) * FILL_STEPS
+                ) / FILL_STEPS * 100;
         }
         const state = fillValue <= 0 ? "pending" : fillValue >= 100 ? "done" : "active";
         const centerIndex = segment.startIndex + Math.max(0, segment.text.length - 1) / 2;
@@ -366,6 +366,7 @@ const renderTextRun = (
         return (
             <span
                 className={`karaoke-text-run-segment karaoke-text-run-segment--${state} ${bounce.active ? "is-bouncing" : ""}`}
+                data-karaoke-fill={segment.text}
                 dir={segment.direction}
                 style={style}
                 key={`segment-${segment.startIndex}`}
@@ -465,6 +466,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
         return (
             <span
                 className={`karaoke-char karaoke-char--${state} ${bounce.active ? "is-bouncing" : ""}`}
+                data-karaoke-fill={charInfo.char}
                 style={style}
                 key={`char-${index}`}
             >
