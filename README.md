@@ -1,5 +1,11 @@
 # ivLyrics Overlay for Linux
 
+**Summary:** a Linux/XWayland port of ivLyrics Overlay v1.3.2 with
+click-through and hover unlock, always-on-top positioning, full-screen
+detection, a native Arch Linux package and a portable AppImage.
+
+Prebuilt downloads: [Releases](https://github.com/AK4fun/ivLyrics-overlay-linux-support/releases/latest).
+
 Linux port of [ivLyrics Overlay](https://github.com/ivLis-Studio/ivLyrics-overlay)
 v1.3.2. It keeps the current lyric line, translation and karaoke timing on top
 of other windows while Spotify plays.
