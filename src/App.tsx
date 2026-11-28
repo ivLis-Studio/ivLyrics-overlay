@@ -1475,6 +1475,11 @@ function App() {
         const renderLyricsBox = () => {
           if (activeLineIndex < 0 || lyrics.length === 0) return null;
 
+          // With no line transition there is nothing to retrigger, so keep the
+          // lyric elements mounted and update their text in place. Recreating
+          // the whole box on every line change makes the text visibly reload.
+          const stableLyricKeys = settings.animationType === "none";
+
           // 표시할 가사 줄 인덱스 계산 (이전 N개, 현재 1개, 이후 N개)
           const prevLines = Math.max(0, Math.min(10, settings.lyricsPrevLines));
           const nextLines = Math.max(0, Math.min(10, settings.lyricsNextLines));
@@ -1499,6 +1504,9 @@ function App() {
             setIndex: number,
             totalSets: number
           ) => {
+            const lineKey = (part: string) => stableLyricKeys
+              ? `${part}-${setIndex}`
+              : `${part}-${lineInfo.index}`;
             const originalVisible = settings.showOriginal
               && lyricsElements.includes("original")
               && !!lineInfo.line.text;
@@ -1549,7 +1557,7 @@ function App() {
                     if (!settings.showOriginal || !displayData.main) return null;
                     return (
                       <div
-                        key={`original-${lineInfo.index}`}
+                        key={lineKey("original")}
                         className={`lyric-line original ${hasKaraokeTiming ? "karaoke" : ""} ${activeClass}`}
                       >
                         {renderOriginal()}
@@ -1559,7 +1567,7 @@ function App() {
                     if (embedsVocalAuxiliary || !settings.showPhonetic || !displayData.phonetic) return null;
                     return (
                       <div
-                        key={`phonetic-${lineInfo.index}`}
+                        key={lineKey("phonetic")}
                         className={`lyric-line phonetic ${activeClass}`}
                       >
                         {displayData.phonetic}
@@ -1569,7 +1577,7 @@ function App() {
                     if (embedsVocalAuxiliary || !settings.showTranslation || !displayData.translation || duplicatesVisiblePhonetic) return null;
                     return (
                       <div
-                        key={`translation-${lineInfo.index}`}
+                        key={lineKey("translation")}
                         className={`lyric-line translation ${activeClass}`}
                       >
                         {displayData.translation}
@@ -1586,7 +1594,7 @@ function App() {
             // 세트를 wrapper로 감싸서 간격 적용
             return (
               <div
-                key={`set-${lineInfo.index}`}
+                key={stableLyricKeys ? `set-${setIndex}` : `set-${lineInfo.index}`}
                 className="lyrics-set"
                 style={{
                   marginBottom: isLastSet ? 0 : `${settings.lyricsSetGap}px`,
@@ -1609,7 +1617,7 @@ function App() {
 
           return (
             <div
-              key={`lyrics-${activeLineIndex}`}
+              key={stableLyricKeys ? "lyrics-box" : `lyrics-${activeLineIndex}`}
               className={`lyrics-box anim-${settings.animationType}`}
             >
               {allLyricsSets}
