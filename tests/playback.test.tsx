@@ -22,8 +22,8 @@ const freeze = <T,>(value: T): T => {
   return value;
 };
 
-test("392 direct/production-clock snapshots preserve original fill, bounce, wrap, joining scripts and vocal auxiliaries", () => {
-  // Captured from KaraokeLyrics at v1.2.5 before the clock/preparation refactor.
+test("392 direct/production-clock snapshots preserve original fill, wrap, joining scripts and vocal auxiliaries", () => {
+  // Captured from KaraokeLyrics after removing automatic glyph bounce.
   const baseline = JSON.parse(readFileSync(new URL("./karaoke-baseline.json", import.meta.url), "utf8"));
   for (const [name, line] of Object.entries(fixtures)) {
     freeze(line);
@@ -87,6 +87,28 @@ test("clock sleeps without visible consumers, reanchors on seek/pause, and resum
   assert.equal(frames.pending.size, 0);
 });
 
+test("late progress reports do not rewind a playing clock or jump back on pause", () => {
+  const frames = new FakeFrames();
+  const clock = new PlaybackClock(frames);
+  clock.setPlayback(1000, true);
+  clock.setEnabled(true);
+  const unsubscribe = clock.subscribe(() => {});
+  frames.advance(500);
+  assert.equal(clock.getPosition(), 1500);
+  // A report sent just before this frame arrives late with an older position.
+  clock.setPlayback(1400, true);
+  assert.equal(clock.getPosition(), 1500);
+  // Pausing with a stale position keeps the interpolated endpoint.
+  clock.setPlayback(1300, false);
+  assert.equal(clock.getPosition(), 1500);
+  // A real seek still re-anchors, forwards or backwards.
+  clock.setPlayback(300, true);
+  assert.equal(clock.getPosition(), 300);
+  clock.setPlayback(5000, true);
+  assert.equal(clock.getPosition(), 5000);
+  unsubscribe();
+});
+
 test("60 frames only commit selected rows; App and all inactive rows stay unchanged", async () => {
   const frames = new FakeFrames();
   const clock = new PlaybackClock(frames);
@@ -128,17 +150,21 @@ test("60 frames only commit selected rows; App and all inactive rows stay unchan
   assert.equal(frames.pending.size, 0);
 });
 
-test("a selected row keeps its release bounce, including joining-script segment duration", async () => {
+test("a selected row does not bob or resize glyphs", async () => {
   const frames = new FakeFrames();
   const clock = new PlaybackClock(frames);
   const line = { startTime: 1000, text: "م", syllables: [{ text: "م", startTime: 1000, endTime: 1100 }] };
-  clock.setPlayback(1150, true);
+  clock.setPlayback(1050, true);
   clock.setEnabled(true);
   let renderer!: ReactTestRenderer;
   await act(() => { renderer = create(<KaraokeLyrics line={line} clock={clock} isActive={true} {...auxiliary} />); });
-  assert.ok(JSON.stringify(renderer.toJSON()).includes("is-bouncing"));
+  const activeTree = JSON.stringify(renderer.toJSON());
+  assert.ok(!activeTree.includes("is-bouncing"));
+  assert.ok(!activeTree.includes("--karaoke-bounce"));
   await act(() => frames.advance(20));
-  assert.ok(JSON.stringify(renderer.toJSON()).includes("is-bouncing"));
+  const laterTree = JSON.stringify(renderer.toJSON());
+  assert.ok(!laterTree.includes("is-bouncing"));
+  assert.ok(!laterTree.includes("--karaoke-bounce"));
   await act(() => frames.advance(1000));
   assert.ok(!JSON.stringify(renderer.toJSON()).includes("is-bouncing"));
   await act(() => renderer.unmount());

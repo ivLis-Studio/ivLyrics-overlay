@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -23,6 +23,9 @@ interface GitHubRelease {
 const GITHUB_OWNER = "ivLis-Studio";
 const GITHUB_REPO = "ivLyrics-overlay";
 const CURRENT_VERSION = __APP_VERSION__;
+// navigator.platform is deprecated but still the most reliable synchronous
+// platform check in a Tauri WebView on Linux.
+const IS_LINUX = /linux/i.test(navigator.platform) || /linux/i.test(navigator.userAgent);
 // How long the overlay takes to fade out or in.
 const OVERLAY_FADE_MS = 300;
 import "./App.css";
@@ -455,7 +458,6 @@ function App() {
   const [track, setTrack] = useState<TrackInfo | null>(null);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [_isSynced, setIsSynced] = useState<boolean>(true);
-  const [progress, setProgress] = useState<number>(0);
   const [playbackClock] = useState(() => new PlaybackClock());
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [remaining, setRemaining] = useState<number>(Infinity);
@@ -486,6 +488,7 @@ function App() {
   const t = strings[settings.language || "ko"];
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const lyricsBoxRef = useRef<HTMLDivElement>(null);
   const shouldAnimateKaraoke = useMemo(
     () => settings.karaokeEnabled && lyrics.some((line) => (
       (Array.isArray(line.syllables) && line.syllables.length > 0)
@@ -533,6 +536,31 @@ function App() {
   const lineLookup = useMemo(() => createLineLookup(lyrics), [lyrics]);
   const nextLineStart = useMemo(() => createNextLineStart(lyrics), [lyrics]);
   const activeLineIndex = useActiveLineIndex(playbackClock, lineLookup);
+
+  // Replay the chosen line transition on the existing lyric box. The old
+  // implementation keyed the box by line index, so React destroyed and
+  // recreated every lyric element just to restart this animation.
+  const firstLyricBoxRef = useRef(true);
+  useLayoutEffect(() => {
+    const box = lyricsBoxRef.current;
+    if (!box) return;
+    if (firstLyricBoxRef.current) {
+      firstLyricBoxRef.current = false;
+      return;
+    }
+    if (settings.animationType === "none" || activeLineIndex < 0) return;
+    const keyframes: Keyframe[] = settings.animationType === "fade"
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : settings.animationType === "scale"
+        ? [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "scale(1)" }]
+        : [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }];
+    const duration = Number.parseFloat(getComputedStyle(box).getPropertyValue("--anim-duration")) || 300;
+    const easing = settings.animationType === "fade"
+      ? "ease-out"
+      : "cubic-bezier(0.34, 1.56, 0.64, 1)";
+    const animation = box.animate(keyframes, { duration, easing, fill: "both" });
+    return () => animation.cancel();
+  }, [activeLineIndex, settings.animationType]);
 
   // Get the active lyric line only
   const activeLine = useMemo(() => {
@@ -598,12 +626,6 @@ function App() {
     }, OVERLAY_FADE_MS + 50);
     return () => clearTimeout(timer);
   }, [shouldHide, isSettingsWindow]);
-
-  // The settings window and fully transparent overlay do not interpolate.
-  // Keep the anchor while hidden so visibility resumes at the current time.
-  useEffect(() => {
-    if (!isSettingsWindow) playbackClock.setPlayback(progress, isPlaying);
-  }, [playbackClock, progress, isPlaying, isSettingsWindow]);
 
   useEffect(() => {
     playbackClock.setNextChange(nextLineStart);
@@ -703,7 +725,9 @@ function App() {
         }
       }
 
-      setProgress(progressData.position);
+      // Feed the clock directly: a React state update here re-rendered the
+      // whole overlay for every sender report, even when no line changed.
+      if (!isSettingsWindow) playbackClock.setPlayback(progressData.position, progressData.isPlaying);
       setIsPlaying(progressData.isPlaying);
       if (progressData.remaining !== undefined) {
         setRemaining(progressData.remaining);
@@ -745,7 +769,7 @@ function App() {
       pendingLyricsDataRef.current = null;
       progressTrackUriRef.current = null;
       clearDisplayedLyrics();
-      setProgress(0);
+      playbackClock.setPlayback(0, false);
       setIsPlaying(false);
       if (progressData) applyProgressData(progressData);
       if (lyricsData) receiveLyricsData(lyricsData);
@@ -916,15 +940,26 @@ function App() {
     const platform = navigator.platform.toLowerCase();
     const isMac = platform.includes("mac");
     const isWindows = platform.includes("win");
+    const isArm = /aarch64|arm64/i.test(navigator.userAgent);
 
     for (const asset of assets) {
       const name = asset.name.toLowerCase();
+      if (IS_LINUX && name.endsWith(".appimage")) {
+        // Prefer the AppImage for this CPU, but accept the only one available.
+        const armAsset = name.includes("aarch64") || name.includes("arm64");
+        if (armAsset === isArm) return asset;
+      }
       if (isWindows && (name.endsWith(".exe") || name.includes("windows") && name.endsWith(".zip"))) {
         return asset;
       }
       if (isMac && (name.endsWith(".dmg") || name.endsWith(".app.tar.gz"))) {
         return asset;
       }
+    }
+
+    if (IS_LINUX) {
+      const appImage = assets.find((asset) => asset.name.toLowerCase().endsWith(".appimage"));
+      return appImage || null;
     }
 
     // Fallback: return first exe or dmg found
@@ -977,7 +1012,9 @@ function App() {
           }
 
           setUpdateStatus("githubFallback");
-          if (!manual) setUpdateModalOpen(true);
+          // On Linux the portable build is downloaded manually; do not open a
+          // modal on every launch just because upstream published a release.
+          if (!manual && !IS_LINUX) setUpdateModalOpen(true);
         } else if (manual) {
           setUpdateStatus("upToDate");
         }
@@ -1483,6 +1520,7 @@ function App() {
             setIndex: number,
             totalSets: number
           ) => {
+            const lineKey = (part: string) => `${part}-${setIndex}`;
             const originalVisible = settings.showOriginal
               && lyricsElements.includes("original")
               && !!lineInfo.line.text;
@@ -1533,7 +1571,7 @@ function App() {
                     if (!settings.showOriginal || !displayData.main) return null;
                     return (
                       <div
-                        key={`original-${lineInfo.index}`}
+                        key={lineKey("original")}
                         className={`lyric-line original ${hasKaraokeTiming ? "karaoke" : ""} ${activeClass}`}
                       >
                         {renderOriginal()}
@@ -1543,7 +1581,7 @@ function App() {
                     if (embedsVocalAuxiliary || !settings.showPhonetic || !displayData.phonetic) return null;
                     return (
                       <div
-                        key={`phonetic-${lineInfo.index}`}
+                        key={lineKey("phonetic")}
                         className={`lyric-line phonetic ${activeClass}`}
                       >
                         {displayData.phonetic}
@@ -1553,7 +1591,7 @@ function App() {
                     if (embedsVocalAuxiliary || !settings.showTranslation || !displayData.translation || duplicatesVisiblePhonetic) return null;
                     return (
                       <div
-                        key={`translation-${lineInfo.index}`}
+                        key={lineKey("translation")}
                         className={`lyric-line translation ${activeClass}`}
                       >
                         {displayData.translation}
@@ -1570,7 +1608,7 @@ function App() {
             // 세트를 wrapper로 감싸서 간격 적용
             return (
               <div
-                key={`set-${lineInfo.index}`}
+                key={`set-${setIndex}`}
                 className="lyrics-set"
                 style={{
                   marginBottom: isLastSet ? 0 : `${settings.lyricsSetGap}px`,
@@ -1593,7 +1631,8 @@ function App() {
 
           return (
             <div
-              key={`lyrics-${activeLineIndex}`}
+              key="lyrics-box"
+              ref={lyricsBoxRef}
               className={`lyrics-box anim-${settings.animationType}`}
             >
               {allLyricsSets}
@@ -1652,6 +1691,8 @@ function App() {
               {updateStatus === "checking" && t.checking}
               {updateStatus === "available" &&
                 t.updateAvailable.replace("{version}", updateVersion)}
+              {updateStatus === "githubFallback" &&
+                t.updateAvailable.replace("{version}", updateVersion)}
               {updateStatus === "upToDate" && t.upToDate}
               {updateStatus === "downloading" && t.downloading}
               {updateStatus === "error" && `${t.errorParams}: ${updateError}`}
@@ -1667,6 +1708,35 @@ function App() {
                   </button>
                   <button className="update-btn primary" onClick={installUpdate}>
                     {t.install}
+                  </button>
+                </>
+              )}
+              {updateStatus === "githubFallback" && (
+                <>
+                  <button
+                    className="update-btn secondary"
+                    onClick={() => setUpdateModalOpen(false)}
+                  >
+                    {t.cancel}
+                  </button>
+                  {githubDownloadUrl && (
+                    <button
+                      className="update-btn primary"
+                      onClick={() => openUrl(githubDownloadUrl)}
+                    >
+                      {t.directDownload}
+                    </button>
+                  )}
+                  <button
+                    className="update-btn secondary"
+                    onClick={() =>
+                      openUrl(
+                        githubReleaseUrl ||
+                          `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
+                      )
+                    }
+                  >
+                    {t.downloadPage}
                   </button>
                 </>
               )}
