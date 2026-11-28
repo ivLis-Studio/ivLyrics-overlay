@@ -552,13 +552,6 @@ body {
   --lyrics-color-inactive: color-mix(in srgb, #9d8cf2 50%, transparent);
 }
 
-@keyframes ivlyrics-kind-effect-tremble {
-  0%, 100% { translate: 0 0; }
-  25% { translate: -0.5px 0.25px; }
-  50% { translate: 0.45px -0.25px; }
-  75% { translate: -0.25px -0.35px; }
-}
-
 @keyframes ivlyrics-kind-adlib-float {
   0%, 100% { translate: 0 0; }
   50% { translate: 0 -1.5px; }
@@ -634,32 +627,6 @@ body {
   }
 }
 
-@keyframes ivlyrics-kind-glitch {
-  0%, 100% { translate: 0 0; text-shadow: 0 0 0 transparent; }
-  16% {
-    translate: -0.035em 0.01em;
-    text-shadow: 0.045em 0 rgba(111, 211, 255, 0.34), -0.045em 0 rgba(255, 116, 172, 0.3);
-  }
-  18% {
-    translate: 0.03em -0.01em;
-    text-shadow: -0.04em 0 rgba(111, 211, 255, 0.26), 0.04em 0 rgba(255, 116, 172, 0.28);
-  }
-  20%, 64% { translate: 0 0; text-shadow: 0 0 0 transparent; }
-  66% {
-    translate: 0.025em 0;
-    text-shadow: 0.035em 0 rgba(111, 211, 255, 0.24), -0.035em 0 rgba(255, 116, 172, 0.24);
-  }
-  68% { translate: 0 0; text-shadow: 0 0 0 transparent; }
-}
-
-@keyframes ivlyrics-kind-flicker {
-  0%, 100% { opacity: 1; filter: brightness(1); }
-  12% { opacity: 0.76; filter: brightness(0.92); }
-  15%, 48% { opacity: 1; filter: brightness(1.08); }
-  52% { opacity: 0.82; filter: brightness(0.96); }
-  56% { opacity: 1; filter: brightness(1.06); }
-}
-
 @keyframes ivlyrics-kind-float {
   0%, 100% { translate: 0 0; rotate: 0deg; }
   50% { translate: 0 -0.09em; rotate: 0.45deg; }
@@ -676,10 +643,11 @@ body {
   34% { scale: 0.996; filter: brightness(1); }
 }
 
+/* Photosensitivity: these effects repeat faster than 3 Hz. Keep the active
+   line static; the karaoke fill still follows the song. */
 .karaoke-part.effect .karaoke-line.is-active,
 .karaoke-single.effect .karaoke-line.is-active {
-  animation: ivlyrics-kind-effect-tremble 180ms steps(2, end) infinite;
-  will-change: translate;
+  animation: none;
 }
 
 .karaoke-part.adlib .karaoke-line.is-active,
@@ -762,12 +730,12 @@ body {
 
 .karaoke-part.glitch .karaoke-line.is-active,
 .karaoke-single.glitch .karaoke-line.is-active {
-  animation: ivlyrics-kind-glitch 1.12s steps(1, end) infinite;
+  animation: none;
 }
 
 .karaoke-part.flicker .karaoke-line.is-active,
 .karaoke-single.flicker .karaoke-line.is-active {
-  animation: ivlyrics-kind-flicker 1.22s steps(1, end) infinite;
+  animation: none;
 }
 
 /* Phonetic Text - Subtle */
