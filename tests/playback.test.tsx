@@ -87,6 +87,28 @@ test("clock sleeps without visible consumers, reanchors on seek/pause, and resum
   assert.equal(frames.pending.size, 0);
 });
 
+test("late progress reports do not rewind a playing clock or jump back on pause", () => {
+  const frames = new FakeFrames();
+  const clock = new PlaybackClock(frames);
+  clock.setPlayback(1000, true);
+  clock.setEnabled(true);
+  const unsubscribe = clock.subscribe(() => {});
+  frames.advance(500);
+  assert.equal(clock.getPosition(), 1500);
+  // A report sent just before this frame arrives late with an older position.
+  clock.setPlayback(1400, true);
+  assert.equal(clock.getPosition(), 1500);
+  // Pausing with a stale position keeps the interpolated endpoint.
+  clock.setPlayback(1300, false);
+  assert.equal(clock.getPosition(), 1500);
+  // A real seek still re-anchors, forwards or backwards.
+  clock.setPlayback(300, true);
+  assert.equal(clock.getPosition(), 300);
+  clock.setPlayback(5000, true);
+  assert.equal(clock.getPosition(), 5000);
+  unsubscribe();
+});
+
 test("60 frames only commit selected rows; App and all inactive rows stay unchanged", async () => {
   const frames = new FakeFrames();
   const clock = new PlaybackClock(frames);
