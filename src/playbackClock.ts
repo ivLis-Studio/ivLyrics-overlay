@@ -179,8 +179,8 @@ export function useTimedRowPosition(
   const snapshot = useCallback(() => {
     if (!clock) return fallbackPosition;
     const position = clock.getPosition();
-    // Inactive rows always render pending: fill and bounce ignore their time.
-    // Every selected vocal row keeps its own full singing/release window.
+    // Inactive rows always render pending: fill ignores their time.
+    // Every selected vocal row keeps its own singing window.
     if (!isActive) return -Infinity;
     return Math.max(start, Math.min(end, position));
   }, [clock, fallbackPosition, start, end, isActive]);

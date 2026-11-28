@@ -371,12 +371,6 @@ body {
   unicode-bidi: isolate;
 }
 
-.karaoke-char.is-bouncing,
-.karaoke-text-run-segment.is-bouncing {
-  transform: translate3d(0, var(--karaoke-bounce-y, 0), 0) scale(var(--karaoke-bounce-scale, 1));
-  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
 .karaoke-char--done,
 .karaoke-text-run-segment--done {
   color: var(--lyrics-color-active, var(--active-color, #1db954));
