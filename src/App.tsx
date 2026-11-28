@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -488,6 +488,7 @@ function App() {
   const t = strings[settings.language || "ko"];
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const lyricsBoxRef = useRef<HTMLDivElement>(null);
   const shouldAnimateKaraoke = useMemo(
     () => settings.karaokeEnabled && lyrics.some((line) => (
       (Array.isArray(line.syllables) && line.syllables.length > 0)
@@ -535,6 +536,31 @@ function App() {
   const lineLookup = useMemo(() => createLineLookup(lyrics), [lyrics]);
   const nextLineStart = useMemo(() => createNextLineStart(lyrics), [lyrics]);
   const activeLineIndex = useActiveLineIndex(playbackClock, lineLookup);
+
+  // Replay the chosen line transition on the existing lyric box. The old
+  // implementation keyed the box by line index, so React destroyed and
+  // recreated every lyric element just to restart this animation.
+  const firstLyricBoxRef = useRef(true);
+  useLayoutEffect(() => {
+    const box = lyricsBoxRef.current;
+    if (!box) return;
+    if (firstLyricBoxRef.current) {
+      firstLyricBoxRef.current = false;
+      return;
+    }
+    if (settings.animationType === "none" || activeLineIndex < 0) return;
+    const keyframes: Keyframe[] = settings.animationType === "fade"
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : settings.animationType === "scale"
+        ? [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "scale(1)" }]
+        : [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }];
+    const duration = Number.parseFloat(getComputedStyle(box).getPropertyValue("--anim-duration")) || 300;
+    const easing = settings.animationType === "fade"
+      ? "ease-out"
+      : "cubic-bezier(0.34, 1.56, 0.64, 1)";
+    const animation = box.animate(keyframes, { duration, easing, fill: "both" });
+    return () => animation.cancel();
+  }, [activeLineIndex, settings.animationType]);
 
   // Get the active lyric line only
   const activeLine = useMemo(() => {
@@ -1470,11 +1496,6 @@ function App() {
         const renderLyricsBox = () => {
           if (activeLineIndex < 0 || lyrics.length === 0) return null;
 
-          // With no line transition there is nothing to retrigger, so keep the
-          // lyric elements mounted and update their text in place. Recreating
-          // the whole box on every line change makes the text visibly reload.
-          const stableLyricKeys = settings.animationType === "none";
-
           // 표시할 가사 줄 인덱스 계산 (이전 N개, 현재 1개, 이후 N개)
           const prevLines = Math.max(0, Math.min(10, settings.lyricsPrevLines));
           const nextLines = Math.max(0, Math.min(10, settings.lyricsNextLines));
@@ -1499,9 +1520,7 @@ function App() {
             setIndex: number,
             totalSets: number
           ) => {
-            const lineKey = (part: string) => stableLyricKeys
-              ? `${part}-${setIndex}`
-              : `${part}-${lineInfo.index}`;
+            const lineKey = (part: string) => `${part}-${setIndex}`;
             const originalVisible = settings.showOriginal
               && lyricsElements.includes("original")
               && !!lineInfo.line.text;
@@ -1589,7 +1608,7 @@ function App() {
             // 세트를 wrapper로 감싸서 간격 적용
             return (
               <div
-                key={stableLyricKeys ? `set-${setIndex}` : `set-${lineInfo.index}`}
+                key={`set-${setIndex}`}
                 className="lyrics-set"
                 style={{
                   marginBottom: isLastSet ? 0 : `${settings.lyricsSetGap}px`,
@@ -1612,7 +1631,8 @@ function App() {
 
           return (
             <div
-              key={stableLyricKeys ? "lyrics-box" : `lyrics-${activeLineIndex}`}
+              key="lyrics-box"
+              ref={lyricsBoxRef}
               className={`lyrics-box anim-${settings.animationType}`}
             >
               {allLyricsSets}
