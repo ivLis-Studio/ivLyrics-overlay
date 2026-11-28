@@ -2369,6 +2369,7 @@ dependencies = [
  "dirs 5.0.1",
  "font-kit",
  "image",
+ "libloading",
  "objc",
  "serde",
  "serde_json",

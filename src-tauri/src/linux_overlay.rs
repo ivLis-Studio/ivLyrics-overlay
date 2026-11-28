@@ -15,6 +15,28 @@ use x11rb::rust_connection::RustConnection;
 
 use crate::fullscreen::{covers_monitor, Rect};
 
+/// The runtime WebKitGTK version, read before the webview is created.
+fn webkit_version() -> Option<(u32, u32)> {
+    // SAFETY: libloading only resolves the version symbols here; the library
+    // stays loaded for the process, and these functions take no arguments and
+    // have no side effects.
+    unsafe {
+        let library = libloading::Library::new("libwebkit2gtk-4.1.so.0").ok()?;
+        let version = {
+            let major_fn = library
+                .get::<unsafe extern "C" fn() -> u32>(b"webkit_get_major_version")
+                .ok()?;
+            let minor_fn = library
+                .get::<unsafe extern "C" fn() -> u32>(b"webkit_get_minor_version")
+                .ok()?;
+            (major_fn(), minor_fn())
+        };
+        // Keep the runtime loaded; GTK is about to use the same library.
+        std::mem::forget(library);
+        Some(version)
+    }
+}
+
 /// Make Tauri/WebKit use XWayland on a Wayland session.
 ///
 /// The overlay depends on three X11-only behaviours: an ARGB visual for
@@ -29,11 +51,22 @@ pub fn prepare_display() {
     let explicit_backend = env::var_os("GDK_BACKEND").is_some();
     let native_wayland = env::var_os("IVLYRICS_NATIVE_WAYLAND").is_some();
 
-    // WebKitGTK's DMABUF renderer fails on several XWayland/NVIDIA setups,
-    // leaving the transparent webview blank while the GL errors go to stderr.
-    // A lyrics overlay does not need GPU compositing, so fall back to software
-    // unless the caller explicitly overrides this.
-    if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+    // WebKitGTK 2.54 composites only damaged regions. With DMA-BUF disabled its
+    // new shared-memory buffers contain only the damage, so a transparent
+    // window loses every lyric that was not repainted; a karaoke highlight then
+    // flashes one glyph while the rest of the line disappears.
+    //
+    // 2.54 can keep its compositor and force the shared-memory swap chain. Older
+    // releases still need DMA-BUF disabled for the NVIDIA/XWayland blank-window
+    // failure. Explicit user overrides win in both cases.
+    let webkit_2_54_or_newer =
+        webkit_version().is_some_and(|(major, minor)| (major, minor) >= (2, 54));
+    if webkit_2_54_or_newer {
+        if env::var_os("WEBKIT_DMABUF_RENDERER_FORCE_SHM").is_none() {
+            // SAFETY: called before GTK/WebKit start, from the main thread.
+            env::set_var("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1");
+        }
+    } else if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         // SAFETY: called before GTK/WebKit start, from the main thread.
         env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
