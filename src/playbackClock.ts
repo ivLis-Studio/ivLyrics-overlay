@@ -1,6 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { LyricLine } from "./types";
 
+const REPORT_JITTER_MS = 250;
+
 export interface FrameScheduler {
   now(): number;
   request(callback: (now: number) => void): number;
@@ -46,20 +48,15 @@ export class PlaybackClock {
 
   getPosition = () => this.position;
 
-  setPlayback(position: number, playing: boolean) {
+  setPlayback(position: number, playing: boolean, reanchor = false) {
     const now = this.scheduler.now();
     const current = this.currentPosition(now);
+    const drift = position - current;
     let next = position;
-    if (this.playing && playing) {
-      const drift = position - current;
-      // Sender positions are quantized and arrive slightly late. A small
-      // backwards correction used to rewind the line lookup for one frame,
-      // which flashed the previous line. Let the local clock free-run across
-      // those reports and only re-anchor on a real seek or a forward jump.
-      if (drift > -2000 && drift < 250) next = current;
-    } else if (this.playing && !playing && position < current && position > current - 2000) {
-      // A pause report also arrives late; keep the interpolated position
-      // instead of rewinding the last line as playback stops.
+    // Ordinary reports can trail the interpolated position slightly, even on
+    // pause. Explicit seeks and new timelines always use the reported anchor.
+    if (!reanchor && this.playing && drift > -REPORT_JITTER_MS
+      && drift < (playing ? REPORT_JITTER_MS : 0)) {
       next = current;
     }
     this.anchor = next;

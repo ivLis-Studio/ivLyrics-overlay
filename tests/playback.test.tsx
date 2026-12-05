@@ -109,6 +109,17 @@ test("late progress reports do not rewind a playing clock or jump back on pause"
   unsubscribe();
 });
 
+test("short backward seeks re-anchor while playing and when pausing", () => {
+  const clock = new PlaybackClock(new FakeFrames());
+  clock.setPlayback(3000, true);
+  clock.setPlayback(2000, true);
+  assert.equal(clock.getPosition(), 2000, "legacy one-second seek");
+  clock.setPlayback(1900, true, true);
+  assert.equal(clock.getPosition(), 1900, "explicit seek inside the jitter window");
+  clock.setPlayback(1800, false, true);
+  assert.equal(clock.getPosition(), 1800, "explicit seek in the pause packet");
+});
+
 test("60 frames only commit selected rows; App and all inactive rows stay unchanged", async () => {
   const frames = new FakeFrames();
   const clock = new PlaybackClock(frames);

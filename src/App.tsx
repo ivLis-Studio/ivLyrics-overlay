@@ -575,7 +575,6 @@ function App() {
   // Senders that announce a heartbeat get a little over two intervals; others
   // keep the original five seconds.
   const [isDataTimedOut, setIsDataTimedOut] = useState(false);
-  const dataTimeoutRef = useRef<number | null>(null);
   const DATA_TIMEOUT_MS = 5000; // 5 seconds
   const MAX_DATA_TIMEOUT_MS = 60000;
 
@@ -639,30 +638,6 @@ function App() {
     return () => playbackClock.setEnabled(false);
   }, [playbackClock, isSettingsWindow, shouldAnimateKaraoke, calculatedOpacity]);
 
-  // Reset data timeout timer
-  const resetDataTimeout = useCallback((heartbeatMs?: number) => {
-    if (dataTimeoutRef.current) {
-      clearTimeout(dataTimeoutRef.current);
-    }
-    setIsDataTimedOut(false);
-    const announced = Number(heartbeatMs);
-    const timeout = Number.isFinite(announced) && announced > 0
-      ? Math.min(MAX_DATA_TIMEOUT_MS, Math.max(DATA_TIMEOUT_MS, announced * 2 + 1000))
-      : DATA_TIMEOUT_MS;
-    dataTimeoutRef.current = window.setTimeout(() => {
-      setIsDataTimedOut(true);
-    }, timeout);
-  }, []);
-
-  // Cleanup timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (dataTimeoutRef.current) {
-        clearTimeout(dataTimeoutRef.current);
-      }
-    };
-  }, []);
-
   // Playback payloads belong only to the overlay, never the settings window.
   useEffect(() => {
     if (isSettingsWindow) return;
@@ -670,6 +645,20 @@ function App() {
     let lyricsRevision = 0;
     let progressRevision = 0;
     let liveLyricsTrackUri: string | null = null;
+    let lastProgress: ProgressData | null = null;
+    let dataTimeout: number | undefined;
+    const resetDataTimeout = (heartbeatMs?: number) => {
+      window.clearTimeout(dataTimeout);
+      setIsDataTimedOut(false);
+      const announced = Number(heartbeatMs);
+      const timeout = Number.isFinite(announced) && announced > 0
+        ? Math.min(MAX_DATA_TIMEOUT_MS, Math.max(DATA_TIMEOUT_MS, announced * 2 + 1000))
+        : DATA_TIMEOUT_MS;
+      dataTimeout = window.setTimeout(() => {
+        lastProgress = null;
+        setIsDataTimedOut(true);
+      }, timeout);
+    };
     const applyLyricsData = (lyricsData: LyricsData) => {
       if (disposed) return;
       displayedLyricsTrackUriRef.current = lyricsData.trackUri || null;
@@ -708,6 +697,10 @@ function App() {
     const applyProgressData = (progressData: ProgressData) => {
       if (disposed) return;
       const trackUri = progressData.trackUri || null;
+      const reanchor = !lastProgress
+        || trackUri !== (lastProgress.trackUri || null)
+        || (progressData.seekRevision !== undefined && progressData.seekRevision !== lastProgress.seekRevision);
+      lastProgress = progressData;
       if (trackUri) {
         progressTrackUriRef.current = trackUri;
 
@@ -727,7 +720,7 @@ function App() {
 
       // Feed the clock directly: a React state update here re-rendered the
       // whole overlay for every sender report, even when no line changed.
-      if (!isSettingsWindow) playbackClock.setPlayback(progressData.position, progressData.isPlaying);
+      playbackClock.setPlayback(progressData.position, progressData.isPlaying, reanchor);
       setIsPlaying(progressData.isPlaying);
       if (progressData.remaining !== undefined) {
         setRemaining(progressData.remaining);
@@ -768,6 +761,7 @@ function App() {
       liveLyricsTrackUri = lyricsData?.trackUri || null;
       pendingLyricsDataRef.current = null;
       progressTrackUriRef.current = null;
+      lastProgress = null;
       clearDisplayedLyrics();
       playbackClock.setPlayback(0, false);
       setIsPlaying(false);
@@ -801,11 +795,12 @@ function App() {
 
     return () => {
       disposed = true;
+      window.clearTimeout(dataTimeout);
       unlistenLyrics.then((fn) => fn());
       unlistenProgress.then((fn) => fn());
       unlistenSource.then((fn) => fn());
     };
-  }, [isSettingsWindow, resetDataTimeout]);
+  }, [isSettingsWindow, playbackClock]);
 
   useEffect(() => {
     // Listen for lock state changes from Tray

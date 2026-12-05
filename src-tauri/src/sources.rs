@@ -14,6 +14,7 @@ const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
 struct Source {
     lyrics: Option<LyricsData>,
     progress: Option<ProgressData>,
+    latest_sampled_at_ms: Option<u64>,
     last_seen: Option<Instant>,
     playing_since: Option<Instant>,
 }
@@ -81,7 +82,19 @@ impl SourceHub {
     }
 
     pub fn receive_progress(&mut self, key: &str, progress: ProgressData, now: Instant) -> Receipt {
+        if let Some((sampled_at, previous)) = progress.sampled_at_ms.zip(
+            self.sources
+                .get(key)
+                .and_then(|source| source.latest_sampled_at_ms),
+        ) {
+            if sampled_at <= previous {
+                return self.receipt(key, None);
+            }
+        }
         let source = self.touch(key, now);
+        if let Some(sampled_at) = progress.sampled_at_ms {
+            source.latest_sampled_at_ms = Some(sampled_at);
+        }
         if !progress.is_playing {
             source.playing_since = None;
         } else if !source.is_playing() {
@@ -134,6 +147,10 @@ impl SourceHub {
         } else {
             None
         };
+        self.receipt(key, update)
+    }
+
+    fn receipt(&self, key: &str, update: Option<Update>) -> Receipt {
         let source = &self.sources[key];
         Receipt {
             update,

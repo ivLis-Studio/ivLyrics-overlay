@@ -70,6 +70,11 @@ test("production App playback, bootstrap and supplement regressions", async (t) 
         timerDelays.set(timerId, delay);
         return timerId;
       },
+      clearTimeout(id?: number) {
+        if (id === undefined) return;
+        timers.delete(id);
+        timerDelays.delete(id);
+      },
     };
     const native = {
       listen(name: string, callback: (event: { payload: unknown }) => void) {
@@ -240,6 +245,36 @@ test("production App playback, bootstrap and supplement regressions", async (t) 
       assert.equal(lastDelay(), 5000);
       await act(() => emit("progress-update", { progressData: { trackUri: "spotify:track:one", position: 1000, isPlaying: false, heartbeatMs: 600000 } }));
       assert.equal(lastDelay(), 60000);
+      await unmount();
+    });
+    await t.test("seek revisions, a track change and progress after timeout re-anchor the lyrics", async () => {
+      await mount();
+      const firstUri = "spotify:track:one";
+      const secondUri = "spotify:track:two";
+      const report = (position: number, seekRevision: number, trackUri = firstUri) =>
+        emit("progress-update", { progressData: { trackUri, position, isPlaying: true, seekRevision } });
+      const lyrics = (trackUri: string) =>
+        emit("lyrics-update", { lyricsData: baseLyrics(trackUri, true) });
+
+      await act(() => { report(1040, 0); lyrics(firstUri); });
+      await act(() => report(960, 0));
+      assert.ok(markup().includes("현재 번역"), "a routine late report keeps the current line");
+      await act(() => report(960, 1));
+      assert.ok(markup().includes("이전 번역"), "a short seek immediately restores the earlier line");
+      await act(() => report(1040, 2));
+      await act(() => report(960, 2));
+      assert.ok(markup().includes("현재 번역"), "replaying a revision does not bypass jitter filtering");
+
+      await act(() => { lyrics(secondUri); report(960, 2, secondUri); });
+      assert.ok(markup().includes(secondUri), "matching progress activates the queued lyrics");
+      assert.ok(markup().includes("이전 번역"), "a new track has its own clock anchor");
+
+      await act(() => report(1040, 3, secondUri));
+      const timeout = [...timerDelays].find(([, delay]) => delay === 5000)?.[0];
+      assert.ok(timeout !== undefined);
+      await act(() => timers.get(timeout)!());
+      await act(() => report(960, 3, secondUri));
+      assert.ok(markup().includes("이전 번역"), "reconnect after timeout accepts the fresh position");
       await unmount();
     });
     await t.test("an explicit live clear and unmount remain authoritative over bootstrap", async () => {

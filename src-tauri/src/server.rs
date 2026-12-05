@@ -231,6 +231,48 @@ mod tests {
         assert!(matches!(delivered[2], Update::Lyrics(_)));
     }
 
+    #[tokio::test]
+    async fn progress_preserves_seek_revisions_and_drops_stale_samples() {
+        let (app, updates) = server();
+        let progress = |track, position, sampled_at, seek_revision| {
+            json!({
+                "source": "ivlyrics", "trackUri": track, "position": position,
+                "isPlaying": true, "sampledAtMs": sampled_at, "seekRevision": seek_revision
+            })
+        };
+        for packet in [
+            progress("spotify:old", 1800, 1000, 0),
+            progress("spotify:old", 1700, 1100, 1),
+            progress("spotify:old", 1950, 1200, 1),
+            progress("spotify:new", 1600, 1300, 1),
+            progress("spotify:old", 2100, 1250, 1), // Late packet from the old track.
+            progress("spotify:new", 1600, 1300, 1), // Duplicate.
+            progress("spotify:new", 1500, 1400, 0), // Sender restarted its revision.
+        ] {
+            let (status, _, body) = call(&app, "POST", "/progress", None, Some(packet)).await;
+            assert_eq!(status, StatusCode::OK);
+            let receipt: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(receipt["active"], true);
+        }
+        let delivered = updates.lock().unwrap();
+        let progress: Vec<_> = delivered
+            .iter()
+            .map(|update| {
+                let progress = match update {
+                    Update::Switch { progress, .. } => progress.as_ref().unwrap(),
+                    Update::Progress(progress) => progress,
+                    _ => panic!("expected progress"),
+                };
+                let packet = serde_json::to_value(progress).unwrap();
+                (
+                    packet["sampledAtMs"].as_u64().unwrap(),
+                    packet["seekRevision"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(progress, [(1000, 0), (1100, 1), (1200, 1), (1300, 1), (1400, 0)]);
+    }
+
     #[test]
     fn unnamed_senders_are_told_apart_by_origin() {
         let mut spotify = HeaderMap::new();

@@ -203,6 +203,12 @@ pub struct ProgressData {
     pub track_uri: Option<String>,
     pub position: u64,
     pub is_playing: bool,
+    /// Sender-side sample time, in Unix milliseconds, increasing per source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampled_at_ms: Option<u64>,
+    /// Increments at a seek and stays on later reports, including reconnects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seek_revision: Option<u64>,
     /// How often the sender repeats unchanged progress. The overlay waits a
     /// little over two intervals before treating the sender as gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1078,6 +1084,7 @@ pub fn run() {
                     let mut last_fullscreen_check = Instant::now();
                     #[cfg(target_os = "linux")]
                     let linux_x11 = linux_overlay::X11State::connect();
+                    #[cfg(target_os = "linux")]
                     if linux_x11.is_none() {
                         eprintln!(
                             "ivLyrics Overlay: X11 unavailable; click-through and fullscreen detection are disabled."
