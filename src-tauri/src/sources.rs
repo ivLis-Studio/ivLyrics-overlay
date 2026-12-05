@@ -14,7 +14,7 @@ const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
 struct Source {
     lyrics: Option<LyricsData>,
     progress: Option<ProgressData>,
-    latest_sampled_at_ms: Option<u64>,
+    latest_sample: Option<(u64, Instant)>,
     last_seen: Option<Instant>,
     playing_since: Option<Instant>,
 }
@@ -82,18 +82,22 @@ impl SourceHub {
     }
 
     pub fn receive_progress(&mut self, key: &str, progress: ProgressData, now: Instant) -> Receipt {
-        if let Some((sampled_at, previous)) = progress.sampled_at_ms.zip(
-            self.sources
-                .get(key)
-                .and_then(|source| source.latest_sampled_at_ms),
-        ) {
-            if sampled_at <= previous {
-                return self.receipt(key, None);
+        if let Some(source) = self.sources.get(key) {
+            if let Some((sampled_at, (previous, received_at))) =
+                progress.sampled_at_ms.zip(source.latest_sample)
+            {
+                // A sender can restart after its wall clock moved backward.
+                // Order only the reports from its current heartbeat window.
+                if sampled_at <= previous
+                    && now.saturating_duration_since(received_at) <= source.freshness()
+                {
+                    return self.receipt(key, None);
+                }
             }
         }
         let source = self.touch(key, now);
         if let Some(sampled_at) = progress.sampled_at_ms {
-            source.latest_sampled_at_ms = Some(sampled_at);
+            source.latest_sample = Some((sampled_at, now));
         }
         if !progress.is_playing {
             source.playing_since = None;
@@ -206,6 +210,30 @@ mod tests {
 
     fn shown_uri(hub: &SourceHub) -> Option<String> {
         hub.shown().0.and_then(|lyrics| lyrics.track_uri)
+    }
+
+    #[test]
+    fn a_restarted_sender_can_recover_after_its_sample_clock_moves_backward() {
+        let mut hub = SourceHub::default();
+        let start = Instant::now();
+        let mut original = progress("spotify:one", true, Some(2000));
+        original.sampled_at_ms = Some(10_000);
+        hub.receive_progress("spotify", original, start);
+
+        let mut restarted = progress("spotify:two", true, Some(2000));
+        restarted.sampled_at_ms = Some(1000);
+        assert!(hub
+            .receive_progress("spotify", restarted.clone(), start + Duration::from_secs(1))
+            .update
+            .is_none());
+        hub.receive_lyrics("spotify", lyrics("spotify:two"), start + DEFAULT_FRESHNESS);
+        let received = hub.receive_progress(
+            "spotify",
+            restarted,
+            start + DEFAULT_FRESHNESS + Duration::from_millis(1),
+        );
+        assert!(matches!(received.update, Some(Update::Progress(_))));
+        assert_eq!(hub.shown().1.unwrap().sampled_at_ms, Some(1000));
     }
 
     #[test]
