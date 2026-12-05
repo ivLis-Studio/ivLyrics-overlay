@@ -206,6 +206,28 @@ test("production App playback, bootstrap and supplement regressions", async (t) 
       assert.ok(markup().includes("현재 번역"), "new-track lyrics must remain available for its progress");
       await unmount();
     });
+    await t.test("late lyrics for the current and a skipped track preserve the next track's queued lyrics", async () => {
+      await mount();
+      const current = "spotify:track:one";
+      const skipped = "spotify:track:two";
+      const next = "spotify:track:three";
+      const publish = (trackUri: string, text: string) => emit("lyrics-update", {
+        lyricsData: { ...baseLyrics(trackUri), lyrics: [{ startTime: 0, text }] },
+      });
+      await act(() => {
+        progress(1500, true, current);
+        publish(current, "Current lyrics");
+        publish(next, "Waiting for matching progress");
+        publish(current, "Updated current lyrics");
+        publish(skipped, "Delayed lyrics from a skipped track");
+      });
+      assert.ok(markup().includes("Updated current lyrics"));
+      assert.ok(!markup().includes("Waiting for matching progress"));
+      await act(() => progress(1500, true, next));
+      assert.ok(markup().includes("Waiting for matching progress"));
+      assert.ok(!markup().includes("Delayed lyrics from a skipped track"));
+      await unmount();
+    });
     await t.test("a source change replaces displayed and pending lyrics with the new sender's state", async () => {
       await mount();
       await act(() => {
@@ -227,6 +249,58 @@ test("production App playback, bootstrap and supplement regressions", async (t) 
       assert.ok(!markup().includes("Queued"), "lyrics queued by the previous sender cannot reappear");
       await act(() => emit("source-change", { progressData: { trackUri: "legacy", position: 0, isPlaying: false } }));
       assert.ok(!markup().includes("다른 프로그램 번역"), "a sender without lyrics clears the display");
+      await unmount();
+    });
+    await t.test("progress can carry the lyrics for a new track after the overlay window reloads", async () => {
+      bootstraps.push(Promise.resolve({
+        progressData: { trackUri: "spotify:track:one", position: 250, isPlaying: false },
+        lyricsData: baseLyrics("spotify:track:one", true),
+      }));
+      await mount();
+      assert.ok(markup().includes("이전 번역"));
+      const next = "spotify:track:three";
+      await act(() => emit("progress-update", {
+        progressData: { trackUri: next, position: 1500, isPlaying: false },
+        lyricsData: { ...baseLyrics(next), lyrics: [
+          { startTime: 0, text: "New track intro" }, { startTime: 1000, text: "New track chorus" },
+        ] },
+      }));
+      assert.ok(markup().includes("New track chorus"));
+      assert.ok(!markup().includes("이전 번역"));
+      await unmount();
+    });
+    await t.test("equal progress positions reanchor the clock on replay and track change", async () => {
+      await mount({ karaokeEnabled: true, showTranslation: true });
+      const trackLyrics = (trackUri: string, label: string) => ({
+        ...baseLyrics(trackUri),
+        lyrics: [1000, 2000].map((startTime, index) => ({
+          startTime,
+          text: label,
+          transText: `${label} translation ${index + 1}`,
+          syllables: [{ text: label, startTime, endTime: startTime + 1000 }],
+        })),
+      });
+      const firstTrack = "spotify:track:one";
+      await act(() => emit("progress-update", {
+        progressData: { trackUri: firstTrack, position: 1000, isPlaying: true },
+        lyricsData: trackLyrics(firstTrack, "First track"),
+      }));
+      assert.ok(markup().includes("First track translation 1"));
+      await act(() => frames.advance(performance.now() + 1200));
+      assert.ok(markup().includes("First track translation 2"));
+
+      await act(() => progress(1000, true, firstTrack));
+      assert.ok(markup().includes("First track translation 1"), "a repeated anchor seeks back immediately");
+      await act(() => frames.advance(performance.now() + 1200));
+      assert.ok(markup().includes("First track translation 2"));
+
+      const secondTrack = "spotify:track:two";
+      await act(() => emit("progress-update", {
+        progressData: { trackUri: secondTrack, position: 1000, isPlaying: true },
+        lyricsData: trackLyrics(secondTrack, "Second track"),
+      }));
+      assert.ok(markup().includes("Second track translation 1"), "the next track starts at its own anchor");
+      assert.ok(!markup().includes("Second track translation 2"));
       await unmount();
     });
     await t.test("announced heartbeats set how long the overlay waits before hiding", async () => {

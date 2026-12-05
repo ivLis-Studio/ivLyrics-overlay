@@ -218,6 +218,8 @@ pub struct LyricsEvent {
 #[serde(rename_all = "camelCase")]
 pub struct ProgressEvent {
     pub progress_data: ProgressData,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lyrics_data: Option<LyricsData>,
 }
 
 /// Another sender is shown: the window replaces what it displays.
@@ -385,9 +387,13 @@ async fn start_http_server<R: Runtime>(
                 Update::Lyrics(lyrics_data) => {
                     window.emit("lyrics-update", LyricsEvent { lyrics_data })
                 }
-                Update::Progress(progress_data) => {
-                    window.emit("progress-update", ProgressEvent { progress_data })
-                }
+                Update::Progress { progress, lyrics } => window.emit(
+                    "progress-update",
+                    ProgressEvent {
+                        progress_data: progress,
+                        lyrics_data: lyrics,
+                    },
+                ),
                 Update::Switch { lyrics, progress } => window.emit(
                     "source-change",
                     SourceChangeEvent {

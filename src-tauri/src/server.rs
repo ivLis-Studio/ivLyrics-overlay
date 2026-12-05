@@ -61,16 +61,7 @@ async fn receive_lyrics(
 ) -> Response {
     let named = lyrics.source.is_some();
     let key = source_key(lyrics.source.as_deref(), &headers);
-    let receipt = {
-        let mut hub = lock_hub(&state.hub);
-        let receipt = hub.receive_lyrics(&key, lyrics, Instant::now());
-        // Deliver while holding the lock so concurrent requests reach the
-        // window in the order the hub decided them.
-        if let Some(update) = receipt.update.clone() {
-            (state.sink)(update);
-        }
-        receipt
-    };
+    let receipt = apply_update(&state, |hub, now| hub.receive_lyrics(&key, lyrics, now));
     respond(receipt, named)
 }
 
@@ -81,15 +72,21 @@ async fn receive_progress(
 ) -> Response {
     let named = progress.source.is_some();
     let key = source_key(progress.source.as_deref(), &headers);
-    let receipt = {
-        let mut hub = lock_hub(&state.hub);
-        let receipt = hub.receive_progress(&key, progress, Instant::now());
-        if let Some(update) = receipt.update.clone() {
-            (state.sink)(update);
-        }
-        receipt
-    };
+    let receipt = apply_update(&state, |hub, now| hub.receive_progress(&key, progress, now));
     respond(receipt, named)
+}
+
+fn apply_update(
+    state: &ServerState,
+    receive: impl FnOnce(&mut SourceHub, Instant) -> Receipt,
+) -> Receipt {
+    let mut hub = lock_hub(&state.hub);
+    let mut receipt = receive(&mut hub, Instant::now());
+    // Keep the lock until the window receives the event in the hub's order.
+    if let Some(update) = receipt.update.take() {
+        (state.sink)(update);
+    }
+    receipt
 }
 
 /// Senders that name themselves get a receipt; older senders keep the plain

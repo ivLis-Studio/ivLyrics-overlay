@@ -77,6 +77,7 @@ export interface LyricsEvent {
 
 export interface ProgressEvent {
     progressData: ProgressData;
+    lyricsData?: LyricsData;
 }
 
 /** Another sender is shown: replace the displayed state with its own. */
