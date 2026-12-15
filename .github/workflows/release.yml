@@ -5,17 +5,39 @@ on:
       - "v*"
   workflow_dispatch:
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     permissions:
       contents: write
     strategy:
       fail-fast: false
+      # Tauri reads and replaces the shared latest.json for each platform.
+      max-parallel: 1
       matrix:
         platform: [macos-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
 
     steps:
+      - name: Find existing release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != v* ]]; then
+            echo "Run this workflow from a version tag." >&2
+            exit 1
+          fi
+
+          # Pass the ID on reruns so draft and published releases both work.
+          release_id=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -r --arg tag "$GITHUB_REF_NAME" 'flatten | map(select(.tag_name == $tag)) | sort_by(.draft) | .[0].id // empty')
+          printf 'id=%s\n' "$release_id" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         uses: actions/checkout@v7
 
@@ -43,8 +65,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          releaseId: ${{ steps.release.outputs.id }}
           tagName: ${{ github.ref_name }}
           releaseName: "Lyrics Plus Overlay ${{ github.ref_name }}"
           releaseBody: "Auto-generated release."
           releaseDraft: true
           prerelease: false
+          uploadUpdaterJson: true
