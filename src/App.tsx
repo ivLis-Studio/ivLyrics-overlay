@@ -34,6 +34,7 @@ import SettingsPanel from "./SettingsPanel";
 import SetupWizard from "./SetupWizard";
 import KaraokeLyrics, { hasKaraokeVocalRows } from "./KaraokeLyrics";
 import { PlaybackClock, createLineLookup, createNextLineStart, useActiveLineIndex } from "./playbackClock";
+import { createOverlayTrackLyrics, type TrackLyricsUpdate } from "./overlayTrackLyrics";
 
 // Default settings
 const defaultSettings = {
@@ -466,9 +467,6 @@ function App() {
     artist: string;
     albumArt?: string;
   } | null>(null);
-  const displayedLyricsTrackUriRef = useRef<string | null>(null);
-  const progressTrackUriRef = useRef<string | null>(null);
-  const pendingLyricsDataRef = useRef<{ data: LyricsData; receivedAt: number } | null>(null);
   const [settings, setSettings] = useState<OverlaySettings>(() => {
     const saved = localStorage.getItem("overlay-settings-v3");
     if (saved) {
@@ -645,6 +643,7 @@ function App() {
     let lyricsRevision = 0;
     let progressRevision = 0;
     let liveLyricsTrackUri: string | null = null;
+    const trackLyrics = createOverlayTrackLyrics();
     let lastProgress: ProgressData | null = null;
     let dataTimeout: number | undefined;
     const resetDataTimeout = (heartbeatMs?: number) => {
@@ -660,8 +659,6 @@ function App() {
       }, timeout);
     };
     const applyLyricsData = (lyricsData: LyricsData) => {
-      if (disposed) return;
-      displayedLyricsTrackUriRef.current = lyricsData.trackUri || null;
       setTrack(lyricsData.track);
       // 싱크 데이터가 없는 일반 가사는 표시하지 않음
       if (lyricsData.isSynced) {
@@ -673,20 +670,7 @@ function App() {
       }
     };
 
-    const receiveLyricsData = (lyricsData: LyricsData) => {
-      if (disposed) return;
-      const trackUri = lyricsData.trackUri || null;
-      const progressTrackUri = progressTrackUriRef.current;
-      if (trackUri && progressTrackUri && trackUri !== progressTrackUri) {
-        pendingLyricsDataRef.current = { data: lyricsData, receivedAt: Date.now() };
-        return;
-      }
-      pendingLyricsDataRef.current = null;
-      applyLyricsData(lyricsData);
-    };
-
     const clearDisplayedLyrics = () => {
-      displayedLyricsTrackUriRef.current = null;
       setTrack(null);
       setLyrics([]);
       setIsSynced(false);
@@ -694,32 +678,25 @@ function App() {
       setNextTrack(null);
     };
 
+    const applyTrackLyricsUpdate = (update: TrackLyricsUpdate) => {
+      if (update?.type === "show") applyLyricsData(update.lyrics);
+      else if (update?.type === "clear") clearDisplayedLyrics();
+    };
+
+    const receiveLyricsData = (lyricsData: LyricsData) => {
+      if (!disposed) applyTrackLyricsUpdate(trackLyrics.receiveLyrics(lyricsData));
+    };
+
     const applyProgressData = (progressData: ProgressData) => {
       if (disposed) return;
+      applyTrackLyricsUpdate(trackLyrics.receiveProgress(progressData.trackUri));
       const trackUri = progressData.trackUri || null;
       const reanchor = !lastProgress
         || trackUri !== (lastProgress.trackUri || null)
         || (progressData.seekRevision !== undefined && progressData.seekRevision !== lastProgress.seekRevision);
       lastProgress = progressData;
-      if (trackUri) {
-        progressTrackUriRef.current = trackUri;
 
-        const pending = pendingLyricsDataRef.current;
-        if (pending?.data.trackUri === trackUri) {
-          pendingLyricsDataRef.current = null;
-          applyLyricsData(pending.data);
-        } else if (pending && Date.now() - pending.receivedAt > 2000) {
-          pendingLyricsDataRef.current = null;
-        }
-
-        const displayedTrackUri = displayedLyricsTrackUriRef.current;
-        if (displayedTrackUri && displayedTrackUri !== trackUri) {
-          clearDisplayedLyrics();
-        }
-      }
-
-      // Feed the clock directly: a React state update here re-rendered the
-      // whole overlay for every sender report, even when no line changed.
+      // A seek or sender handoff can repeat the previous reported position.
       playbackClock.setPlayback(progressData.position, progressData.isPlaying, reanchor);
       setIsPlaying(progressData.isPlaying);
       if (progressData.remaining !== undefined) {
@@ -731,23 +708,24 @@ function App() {
       resetDataTimeout(progressData.heartbeatMs);
     };
 
-    const unlistenLyrics = listen<LyricsEvent>("lyrics-update", (event) => {
-      const payload = event.payload;
-      if (payload.lyricsData) {
-        lyricsRevision++;
-        liveLyricsTrackUri = payload.lyricsData.trackUri || null;
-        receiveLyricsData(payload.lyricsData);
-      }
+    const receiveLiveLyrics = (lyricsData: LyricsData) => {
+      lyricsRevision++;
+      liveLyricsTrackUri = lyricsData.trackUri || null;
+      receiveLyricsData(lyricsData);
+    };
+
+    const unlistenLyrics = listen<LyricsEvent>("lyrics-update", ({ payload }) => {
+      if (payload.lyricsData) receiveLiveLyrics(payload.lyricsData);
     });
 
     const unlistenProgress = listen<ProgressEvent>(
       "progress-update",
-      (event) => {
-        const payload = event.payload;
+      ({ payload }) => {
         if (payload.progressData) {
           progressRevision++;
           applyProgressData(payload.progressData);
         }
+        if (payload.lyricsData) receiveLiveLyrics(payload.lyricsData);
       }
     );
 
@@ -759,13 +737,15 @@ function App() {
       lyricsRevision++;
       progressRevision++;
       liveLyricsTrackUri = lyricsData?.trackUri || null;
-      pendingLyricsDataRef.current = null;
-      progressTrackUriRef.current = null;
       lastProgress = null;
+      trackLyrics.reset();
       clearDisplayedLyrics();
-      playbackClock.setPlayback(0, false);
-      setIsPlaying(false);
-      if (progressData) applyProgressData(progressData);
+      if (progressData) {
+        applyProgressData(progressData);
+      } else {
+        playbackClock.setPlayback(0, false);
+        setIsPlaying(false);
+      }
       if (lyricsData) receiveLyricsData(lyricsData);
     });
 

@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    ivlyrics_overlay_lib::run()
+    lyrics_plus_overlay_lib::run()
 }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::{LyricsData, ProgressData};
@@ -9,10 +9,18 @@ const DEFAULT_FRESHNESS: Duration = Duration::from_secs(5);
 const MAX_FRESHNESS: Duration = Duration::from_secs(60);
 /// Senders that stay silent this long are dropped from memory.
 const FORGET_AFTER: Duration = Duration::from_secs(10 * 60);
+const PENDING_LYRICS_MAX_AGE: Duration = Duration::from_secs(2);
+const MAX_PENDING_TRACKS: usize = 8;
+
+fn named_track(track_uri: &Option<String>) -> Option<&str> {
+    track_uri.as_deref().filter(|uri| !uri.is_empty())
+}
 
 #[derive(Default)]
 struct Source {
     lyrics: Option<LyricsData>,
+    pending_lyrics: VecDeque<(LyricsData, Instant)>,
+    track_uri: Option<String>,
     progress: Option<ProgressData>,
     latest_sample: Option<(u64, Instant)>,
     last_seen: Option<Instant>,
@@ -20,6 +28,62 @@ struct Source {
 }
 
 impl Source {
+    fn receive_lyrics(&mut self, lyrics: LyricsData, now: Instant) -> bool {
+        match named_track(&lyrics.track_uri) {
+            Some(track_uri) => {
+                self.pending_lyrics.retain(|(pending, received_at)| {
+                    named_track(&pending.track_uri) != Some(track_uri)
+                        && now.saturating_duration_since(*received_at) <= PENDING_LYRICS_MAX_AGE
+                });
+                if self
+                    .track_uri
+                    .as_deref()
+                    .is_some_and(|uri| uri != track_uri)
+                {
+                    if self.pending_lyrics.len() == MAX_PENDING_TRACKS {
+                        self.pending_lyrics.pop_front();
+                    }
+                    self.pending_lyrics.push_back((lyrics, now));
+                    return false;
+                }
+            }
+            None => self.pending_lyrics.clear(),
+        }
+        self.lyrics = Some(lyrics);
+        true
+    }
+
+    fn match_progress_track(&mut self, progress: &ProgressData, now: Instant) -> bool {
+        let Some(track_uri) = named_track(&progress.track_uri) else {
+            return false;
+        };
+        if self.track_uri.as_deref() != Some(track_uri) {
+            self.track_uri = Some(track_uri.to_owned());
+        }
+        let matching_index = self
+            .pending_lyrics
+            .iter()
+            .position(|(lyrics, _)| named_track(&lyrics.track_uri) == Some(track_uri));
+        // Take a first matching packet before expiring entries for unrelated tracks.
+        let pending = matching_index.and_then(|index| self.pending_lyrics.remove(index));
+        self.pending_lyrics.retain(|(_, received_at)| {
+            now.saturating_duration_since(*received_at) <= PENDING_LYRICS_MAX_AGE
+        });
+        if let Some((lyrics, _)) = pending {
+            self.lyrics = Some(lyrics);
+            return true;
+        }
+        if self
+            .lyrics
+            .as_ref()
+            .and_then(|lyrics| named_track(&lyrics.track_uri))
+            .is_some_and(|uri| uri != track_uri)
+        {
+            self.lyrics = None;
+        }
+        false
+    }
+
     fn freshness(&self) -> Duration {
         self.progress
             .as_ref()
@@ -44,10 +108,13 @@ impl Source {
 }
 
 /// What the overlay window must receive after a payload.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Update {
     Lyrics(LyricsData),
-    Progress(ProgressData),
+    Progress {
+        progress: ProgressData,
+        lyrics: Option<LyricsData>,
+    },
     /// Another sender is now shown: replace the displayed state with its own.
     Switch {
         lyrics: Option<LyricsData>,
@@ -55,7 +122,7 @@ pub enum Update {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Receipt {
     /// None when the payload belongs to a sender that is not shown.
     pub update: Option<Update>,
@@ -77,8 +144,14 @@ pub struct SourceHub {
 
 impl SourceHub {
     pub fn receive_lyrics(&mut self, key: &str, lyrics: LyricsData, now: Instant) -> Receipt {
-        self.touch(key, now).lyrics = Some(lyrics);
-        self.deliver(key, now, |source| source.lyrics.clone().map(Update::Lyrics))
+        let show = self.touch(key, now).receive_lyrics(lyrics, now);
+        self.deliver(key, now, |source| {
+            if show {
+                source.lyrics.clone().map(Update::Lyrics)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn receive_progress(&mut self, key: &str, progress: ProgressData, now: Instant) -> Receipt {
@@ -104,9 +177,17 @@ impl SourceHub {
         } else if !source.is_playing() {
             source.playing_since = Some(now);
         }
+        let promoted_lyrics = source.match_progress_track(&progress, now);
         source.progress = Some(progress);
         self.deliver(key, now, |source| {
-            source.progress.clone().map(Update::Progress)
+            source.progress.clone().map(|progress| Update::Progress {
+                progress,
+                lyrics: if promoted_lyrics {
+                    source.lyrics.clone()
+                } else {
+                    None
+                },
+            })
         })
     }
 
@@ -232,7 +313,15 @@ mod tests {
             restarted,
             start + DEFAULT_FRESHNESS + Duration::from_millis(1),
         );
-        assert!(matches!(received.update, Some(Update::Progress(_))));
+        let Some(Update::Progress {
+            lyrics: Some(promoted),
+            ..
+        }) = received.update
+        else {
+            panic!("restarted progress should promote the pending lyrics");
+        };
+        assert_eq!(promoted.track_uri.as_deref(), Some("spotify:two"));
+        assert_eq!(shown_uri(&hub).as_deref(), Some("spotify:two"));
         assert_eq!(hub.shown().1.unwrap().sampled_at_ms, Some(1000));
     }
 
@@ -311,7 +400,7 @@ mod tests {
             start + Duration::from_secs(3),
         );
         assert!(
-            matches!(paused.update, Some(Update::Progress(_))),
+            matches!(paused.update, Some(Update::Progress { lyrics: None, .. })),
             "the shown sender's pause is delivered"
         );
         let back = hub.receive_progress(
@@ -379,8 +468,36 @@ mod tests {
         hub.receive_lyrics("spotify", lyrics("spotify:one"), start);
         let next =
             hub.receive_progress("spotify", progress("spotify:two", true, Some(2000)), start);
+        assert!(!next.has_lyrics && next.lyrics_track_uri.is_none());
+    }
+
+    #[test]
+    fn queued_lyrics_survive_late_packets_and_remain_available_after_window_reload() {
+        let mut hub = SourceHub::default();
+        let start = Instant::now();
+        let source = "spotify";
+        hub.receive_progress(source, progress("spotify:one", true, None), start);
+        hub.receive_lyrics(source, lyrics("spotify:one"), start);
+        let early = hub.receive_lyrics(source, lyrics("spotify:three"), start);
+        assert!(early.update.is_none());
+        assert_eq!(early.lyrics_track_uri.as_deref(), Some("spotify:one"));
+        hub.receive_lyrics(source, lyrics("spotify:one"), start);
+        hub.receive_lyrics(source, lyrics("spotify:two"), start);
+        assert_eq!(shown_uri(&hub).as_deref(), Some("spotify:one"));
+
+        let next = hub.receive_progress(source, progress("spotify:three", true, None), start);
         assert!(next.has_lyrics);
-        assert_eq!(next.lyrics_track_uri.as_deref(), Some("spotify:one"));
+        assert_eq!(next.lyrics_track_uri.as_deref(), Some("spotify:three"));
+        assert!(
+            matches!(next.update, Some(Update::Progress { lyrics: Some(lyrics), progress })
+            if lyrics.track_uri == progress.track_uri)
+        );
+        assert_eq!(shown_uri(&hub).as_deref(), Some("spotify:three"));
+
+        let old = hub.receive_lyrics(source, lyrics("spotify:two"), start);
+        assert!(old.update.is_none());
+        assert_eq!(old.lyrics_track_uri.as_deref(), Some("spotify:three"));
+        assert_eq!(shown_uri(&hub).as_deref(), Some("spotify:three"));
     }
 
     #[test]

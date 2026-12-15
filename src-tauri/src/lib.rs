@@ -241,6 +241,8 @@ pub struct LyricsEvent {
 #[serde(rename_all = "camelCase")]
 pub struct ProgressEvent {
     pub progress_data: ProgressData,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lyrics_data: Option<LyricsData>,
 }
 
 /// Another sender is shown: the window replaces what it displays.
@@ -408,9 +410,13 @@ async fn start_http_server<R: Runtime>(
                 Update::Lyrics(lyrics_data) => {
                     window.emit("lyrics-update", LyricsEvent { lyrics_data })
                 }
-                Update::Progress(progress_data) => {
-                    window.emit("progress-update", ProgressEvent { progress_data })
-                }
+                Update::Progress { progress, lyrics } => window.emit(
+                    "progress-update",
+                    ProgressEvent {
+                        progress_data: progress,
+                        lyrics_data: lyrics,
+                    },
+                ),
                 Update::Switch { lyrics, progress } => window.emit(
                     "source-change",
                     SourceChangeEvent {
@@ -499,15 +505,12 @@ async fn start_drag(window: tauri::Window) -> Result<(), String> {
 
 // Tauri command to set ignore cursor events
 #[tauri::command]
-async fn set_ignore_cursor_events(
-    window: tauri::Window,
-    state: tauri::State<'_, Arc<Mutex<AppLockState>>>,
-    ignore: bool,
-) -> Result<(), String> {
+async fn set_ignore_cursor_events(window: tauri::Window, ignore: bool) -> Result<(), String> {
     window
         .set_ignore_cursor_events(ignore)
         .map_err(|e| e.to_string())?;
-    if let Ok(mut s) = state.lock() {
+    #[cfg(target_os = "linux")]
+    if let Ok(mut s) = window.state::<Arc<Mutex<AppLockState>>>().lock() {
         s.is_interactive = !ignore;
     }
     refresh_windows_overlay_transparency(&window);
@@ -969,12 +972,13 @@ pub fn run() {
                     }
                 })
                 .build(app);
-            // A Linux desktop without an AppIndicator host cannot show a tray
-            // icon. The overlay itself still works, so treat the tray as optional
-            // instead of refusing to start.
+            // The overlay can run without an AppIndicator host on Linux.
+            #[cfg(target_os = "linux")]
             if let Err(error) = tray {
                 eprintln!("Failed to create the tray icon: {error}");
             }
+            #[cfg(not(target_os = "linux"))]
+            tray?;
 
 
             // macOS Specific Configuration
@@ -1070,7 +1074,10 @@ pub fn run() {
                     // Auto-lock must not immediately start another hover unlock
                     // while the pointer is still resting on the overlay. Re-arm
                     // only after the pointer leaves and enters again.
+                    #[cfg(target_os = "linux")]
                     let mut hover_armed = true;
+                    #[cfg(not(target_os = "linux"))]
+                    let hover_armed = true;
                     let mut last_mouse_x = 0;
                     let mut last_mouse_y = 0;
                     let mut hover_idle = IdleTimer::default();
@@ -1326,9 +1333,11 @@ pub fn run() {
                             was_hovering = current_hovering;
                             let _ = loop_app_handle.emit("overlay-hover", current_hovering);
 
+                            #[cfg(target_os = "linux")]
                             if current_hovering {
                                 hover_armed = true;
-                            } else {
+                            }
+                            if !current_hovering {
                                 hover_idle.reset();
                                 if last_unlock_progress != 0.0 {
                                     last_unlock_progress = 0.0;
@@ -1397,6 +1406,7 @@ pub fn run() {
                                         state.is_locked = true;
                                         let _ = loop_app_handle.emit("lock-state-update", true);
                                     }
+                                    #[cfg(target_os = "linux")]
                                     if current_hovering {
                                         hover_armed = false;
                                     }
