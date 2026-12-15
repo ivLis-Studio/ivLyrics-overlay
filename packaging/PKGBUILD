@@ -3,7 +3,7 @@
 # tarball expected by this PKGBUILD; a published package should replace
 # sha256sums=('SKIP') with the real checksum.
 pkgname=ivlyrics-overlay
-pkgver=1.3.3
+pkgver=1.3.4
 pkgrel=1
 pkgdesc='Synced lyrics overlay for Spotify, using Tauri, React and Rust'
 arch=('x86_64' 'aarch64')
