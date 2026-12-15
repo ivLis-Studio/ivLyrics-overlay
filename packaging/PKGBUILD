@@ -59,4 +59,8 @@ package() {
   done
 
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 packaging/README.md "$pkgdir/usr/share/doc/$pkgname/linux/README.md"
+  install -Dm644 NOTICE.md "$pkgdir/usr/share/licenses/$pkgname/NOTICE.md"
+  install -Dm644 LICENSES/Font-Awesome-Free.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSES/Font-Awesome-Free.txt"
 }
