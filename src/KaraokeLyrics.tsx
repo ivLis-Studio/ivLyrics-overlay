@@ -24,6 +24,7 @@ interface KaraokeVocalRow {
 }
 
 interface KaraokeLyricsProps {
+    flatGlyphs?: boolean;
     line: LyricLine;
     position?: number;
     clock?: PlaybackClock;
@@ -37,7 +38,9 @@ interface KaraokeLyricsProps {
 const PRE_SPACE_MIN_DURATION_MS = 45;
 const PRE_SPACE_NEXT_CHAR_RATIO = 0.7;
 const PRE_SPACE_MAX_DURATION_MS = 120;
-const FILL_STEPS = 100;
+const FILL_STEPS = 25;
+const FLAT_FILL_STEPS = 100;
+const BOUNCE_MAX_CHAR_DISTANCE = 3;
 const NO_WORD_WRAP_SCRIPT_REGEX = /[\u3040-\u30ff\uff66-\uff9f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u0e00-\u0e7f\u0e80-\u0eff\u1780-\u17ff\u1000-\u109f]/u;
 const RTL_STRONG_CHAR_REGEX = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/u;
 const LTR_STRONG_CHAR_REGEX = /[A-Za-z\u00C0-\u02AF\u0370-\u052F\u1E00-\u1EFF]/u;
@@ -51,6 +54,7 @@ const FILL_CORRECTION_POINTS = [
 ];
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+const easeOutCubic = (value: number) => 1 - Math.pow(1 - clamp(value), 3);
 
 const applyFillCorrectionCurve = (value: number) => {
     const normalizedValue = clamp(value);
@@ -163,12 +167,83 @@ const compensateWhitespaceTiming = (timedChars: TimedChar[]) => (
     })
 );
 
-const getCharFill = (position: number, isActive: boolean, startTime: number, endTime: number) => {
+const getActiveCharIndex = (timedChars: TimedChar[], position: number) => {
+    let activeIndex = -1;
+    let lastPassedIndex = -1;
+    let lastPassedEnd = 0;
+    let lastPassedDuration = 100;
+
+    timedChars.forEach((charInfo, index) => {
+        if (position >= charInfo.startTime && position < charInfo.endTime) {
+            activeIndex = index;
+        }
+        if (position >= charInfo.endTime && charInfo.endTime > lastPassedEnd) {
+            lastPassedEnd = charInfo.endTime;
+            lastPassedIndex = index;
+            lastPassedDuration = Math.max(1, charInfo.endTime - charInfo.startTime);
+        }
+    });
+
+    if (activeIndex < 0 && lastPassedIndex >= 0) {
+        const timeDiff = position - lastPassedEnd;
+        const simulateDuration = Math.max(40, lastPassedDuration * 0.01);
+        if (timeDiff < 2000) {
+            activeIndex = lastPassedIndex + 1 + Math.floor(timeDiff / simulateDuration);
+        }
+    }
+
+    return activeIndex;
+};
+
+const getCharFill = (position: number, isActive: boolean, startTime: number, endTime: number, fillSteps: number) => {
     if (!isActive || position <= startTime) return 0;
     if (position >= endTime) return 1;
 
     const raw = clamp((position - startTime) / Math.max(1, endTime - startTime));
-    return Math.round(applyFillCorrectionCurve(raw) * FILL_STEPS) / FILL_STEPS;
+    return Math.round(applyFillCorrectionCurve(raw) * fillSteps) / fillSteps;
+};
+
+const getBounce = (
+    position: number,
+    isActive: boolean,
+    startTime: number,
+    endTime: number,
+    attenuation: number
+) => {
+    if (!isActive || attenuation <= 0) return { offsetY: 0, scale: 1, active: false };
+
+    const duration = Math.max(1, endTime - startTime);
+    const preLeadDuration = Math.max(70, Math.min(160, duration * 0.45));
+    const riseDuration = Math.max(180, Math.min(280, duration * 0.9));
+    const releaseDuration = Math.max(420, Math.min(820, duration * 2.4));
+    const totalWindow = riseDuration + releaseDuration;
+    const elapsed = position - startTime;
+    if (elapsed < -preLeadDuration || elapsed > totalWindow) {
+        return { offsetY: 0, scale: 1, active: false };
+    }
+
+    let waveStrength: number;
+    if (elapsed < 0) {
+        waveStrength = easeOutCubic((elapsed + preLeadDuration) / preLeadDuration) * 0.22;
+    } else if (elapsed <= riseDuration) {
+        waveStrength = 0.22 + easeOutCubic(elapsed / riseDuration) * 0.78;
+    } else {
+        const fallProgress = Math.min(1, (elapsed - riseDuration) / Math.max(1, totalWindow - riseDuration));
+        waveStrength = Math.pow(1 - fallProgress, 1.28);
+    }
+
+    if (waveStrength < 0.025) return { offsetY: 0, scale: 1, active: false };
+    waveStrength *= clamp(attenuation);
+    const offsetY = Math.round(-6 * waveStrength * 2) / 2;
+    const scale = Math.round((1 + 0.055 * waveStrength) * 100) / 100;
+    return { offsetY, scale, active: offsetY !== 0 || scale !== 1 };
+};
+
+const getBounceAttenuation = (charIndex: number, activeCharIndex: number) => {
+    if (activeCharIndex < 0) return 1;
+    const distance = Math.abs(charIndex - activeCharIndex);
+    if (distance > BOUNCE_MAX_CHAR_DISTANCE) return 0;
+    return Math.max(0.22, 1 - distance * 0.23);
 };
 
 const getTextDirection = (text: string) => {
@@ -248,8 +323,11 @@ const renderTextRun = (
     renderSegments: TextRunSegment[],
     position: number,
     isActive: boolean,
-    isComplete: boolean
+    isComplete: boolean,
+    activeCharIndex: number,
+    flatGlyphs: boolean
 ) => {
+    const fillSteps = flatGlyphs ? FLAT_FILL_STEPS : FILL_STEPS;
     return renderSegments.map((segment) => {
         if (segment.type === "space") {
             return <span className="karaoke-text-run-space" key={`space-${segment.startIndex}`}>{segment.text}</span>;
@@ -264,10 +342,18 @@ const renderTextRun = (
                 : Math.round(
                     applyFillCorrectionCurve(
                         (position - segment.startTime) / Math.max(1, segment.endTime - segment.startTime)
-                    ) * FILL_STEPS
-                ) / FILL_STEPS * 100;
+                    ) * fillSteps
+                ) * (100 / fillSteps);
         }
         const state = fillValue <= 0 ? "pending" : fillValue >= 100 ? "done" : "active";
+        const centerIndex = segment.startIndex + Math.max(0, segment.text.length - 1) / 2;
+        const bounce = flatGlyphs ? null : getBounce(
+            position,
+            isActive,
+            segment.startTime,
+            segment.endTime,
+            getBounceAttenuation(centerIndex, activeCharIndex)
+        );
         const style: KaraokeStyle = {};
         if (state === "active") {
             const softEdge = 10;
@@ -276,10 +362,15 @@ const renderTextRun = (
             style["--karaoke-char-fill-soft-start"] = `${Math.max(0, fillValue - softEdge)}%`;
             style["--karaoke-char-fill-soft-end"] = `${Math.min(100, fillValue + softEdge)}%`;
         }
+        if (bounce?.active) {
+            style["--karaoke-bounce-y"] = `${bounce.offsetY}px`;
+            style["--karaoke-bounce-scale"] = bounce.scale;
+        }
+
         return (
             <span
-                className={`karaoke-text-run-segment karaoke-text-run-segment--${state}`}
-                data-karaoke-fill={segment.text}
+                className={`karaoke-text-run-segment karaoke-text-run-segment--${state} ${bounce?.active ? "is-bouncing" : ""}`}
+                data-karaoke-fill={flatGlyphs ? segment.text : undefined}
                 dir={segment.direction}
                 style={style}
                 key={`segment-${segment.startIndex}`}
@@ -298,6 +389,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
     position: fallbackPosition = 0,
     clock,
     isActive: selected,
+    flatGlyphs,
 }: {
     syllables: LyricSyllable[];
     fallbackText: string;
@@ -306,6 +398,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
     position?: number;
     clock?: PlaybackClock;
     isActive: boolean;
+    flatGlyphs: boolean;
 }) {
     const timedChars = useMemo(
         () => compensateWhitespaceTiming(
@@ -323,32 +416,52 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
         const textRun = shouldUseTextRun(text);
         const wordWrap = !textRun && shouldWrapByWord(text);
         const segments = textRun ? prepareTextRun(timedChars, direction) : [];
-        // Keep the row on its singing window only. Any extra "release" window
-        // here would keep re-rendering a finished line and made the glyphs
-        // visibly bob/resize after the last syllable.
-        const start = timedChars.reduce((min, charInfo) => Math.min(min, charInfo.startTime), lineStart);
-        return { direction, textRun, wordWrap, segments, start, end: endTime,
-            words: wordWrap ? prepareWordGroups(timedChars) : [] };
-    }, [timedChars, endTime]);
+        const words = wordWrap ? prepareWordGroups(timedChars) : [];
+        if (flatGlyphs) {
+            const start = timedChars.reduce((min, charInfo) => Math.min(min, charInfo.startTime), lineStart);
+            return { direction, textRun, wordWrap, segments, start, end: endTime, words };
+        }
+        // Text-run bounce is based on a whole joining-script segment, while
+        // ordinary text bounces per character. Include both fill and release.
+        const motionUnits = textRun ? segments : timedChars;
+        const start = motionUnits.reduce((min, unit) => Math.min(min, unit.startTime - 160), Infinity);
+        const end = motionUnits.reduce((max, unit) => {
+            const duration = Math.max(1, unit.endTime - unit.startTime);
+            const releaseEnd = unit.startTime + Math.max(180, Math.min(280, duration * 0.9))
+                + Math.max(420, Math.min(820, duration * 2.4));
+            return Math.max(max, unit.endTime, releaseEnd);
+        }, endTime);
+        return { direction, textRun, wordWrap, segments, start, end, words };
+    }, [timedChars, endTime, lineStart, flatGlyphs]);
     const position = useTimedRowPosition(clock, fallbackPosition, shape.start, shape.end, selected);
     const isActive = selected;
     const isComplete = isActive && position >= endTime;
+    const activeCharIndex = flatGlyphs ? -1 : getActiveCharIndex(timedChars, position);
+    const flatClass = flatGlyphs ? " has-flat-glyphs" : "";
     const textDirection = shape.direction;
 
     if (shape.textRun) {
         return (
             <span
-                className={`karaoke-line is-text-run ${textDirection === "rtl" ? "is-rtl" : ""} ${isActive ? "is-active" : ""} ${isComplete ? "is-complete" : ""}`}
+                className={`karaoke-line${flatClass} is-text-run ${textDirection === "rtl" ? "is-rtl" : ""} ${isActive ? "is-active" : ""} ${isComplete ? "is-complete" : ""}`}
                 dir={textDirection === "rtl" ? "ltr" : textDirection}
             >
-                {renderTextRun(shape.segments, position, isActive, isComplete)}
+                {renderTextRun(shape.segments, position, isActive, isComplete, activeCharIndex, flatGlyphs)}
             </span>
         );
     }
 
     const charElements = timedChars.map((charInfo, index) => {
-        const fillRatio = getCharFill(position, isActive, charInfo.startTime, charInfo.endTime);
+        const fillRatio = getCharFill(position, isActive, charInfo.startTime, charInfo.endTime,
+            flatGlyphs ? FLAT_FILL_STEPS : FILL_STEPS);
         const state = fillRatio <= 0 ? "pending" : fillRatio >= 1 ? "done" : "active";
+        const bounce = flatGlyphs ? null : getBounce(
+            position,
+            isActive,
+            charInfo.startTime,
+            charInfo.endTime,
+            getBounceAttenuation(index, activeCharIndex)
+        );
         const style: KaraokeStyle = {};
         if (state === "active") {
             const fillValue = clamp(fillRatio) * 100;
@@ -357,11 +470,16 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
             style["--karaoke-char-fill-soft-start"] = `${Math.max(0, fillValue - softEdge)}%`;
             style["--karaoke-char-fill-soft-end"] = `${Math.min(100, fillValue + softEdge)}%`;
         }
+        if (bounce?.active) {
+            style["--karaoke-bounce-y"] = `${bounce.offsetY}px`;
+            style["--karaoke-bounce-scale"] = bounce.scale;
+        }
+
         return (
             <span
-                className={`karaoke-char karaoke-char--${state}`}
-                data-karaoke-fill={charInfo.char}
+                className={`karaoke-char karaoke-char--${state} ${bounce?.active ? "is-bouncing" : ""}`}
                 style={style}
+                data-karaoke-fill={flatGlyphs ? charInfo.char : undefined}
                 key={`char-${index}`}
             >
                 {charInfo.char}
@@ -370,7 +488,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
     });
 
     return (
-        <span className={`karaoke-line ${shape.wordWrap ? "has-word-wrap" : ""} ${isActive ? "is-active" : ""} ${isComplete ? "is-complete" : ""}`}>
+        <span className={`karaoke-line${flatClass} ${shape.wordWrap ? "has-word-wrap" : ""} ${isActive ? "is-active" : ""} ${isComplete ? "is-complete" : ""}`}>
             {shape.wordWrap ? wrapByWord(shape.words, charElements) : charElements}
         </span>
     );
@@ -567,6 +685,7 @@ const splitLineByVocalRowShape = (text: string, rows: KaraokeVocalRow[]) => {
 const normalizeKind = (kind: string) => kind.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
 
 const KaraokeLyrics = memo(function KaraokeLyrics({
+    flatGlyphs = false,
     line,
     position,
     clock,
@@ -617,6 +736,7 @@ const KaraokeLyrics = memo(function KaraokeLyrics({
                             key={row.key}
                         >
                             <TimedKaraokeLine
+                                flatGlyphs={flatGlyphs}
                                 syllables={row.syllables}
                                 fallbackText={row.text}
                                 lineStart={line.startTime}
@@ -653,6 +773,7 @@ const KaraokeLyrics = memo(function KaraokeLyrics({
             style={presentation.style}
         >
             <TimedKaraokeLine
+                flatGlyphs={flatGlyphs}
                 syllables={syllables}
                 fallbackText={line.text}
                 lineStart={line.startTime}

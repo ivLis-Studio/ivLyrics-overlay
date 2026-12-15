@@ -23,7 +23,7 @@ const freeze = <T,>(value: T): T => {
 };
 
 test("392 direct/production-clock snapshots preserve original fill, wrap, joining scripts and vocal auxiliaries", () => {
-  // Captured from KaraokeLyrics after removing automatic glyph bounce.
+  // Captured from the v1.3.3 desktop glyph fill and bounce renderer.
   const baseline = JSON.parse(readFileSync(new URL("./karaoke-baseline.json", import.meta.url), "utf8"));
   for (const [name, line] of Object.entries(fixtures)) {
     freeze(line);
@@ -161,15 +161,17 @@ test("60 frames only commit selected rows; App and all inactive rows stay unchan
   assert.equal(frames.pending.size, 0);
 });
 
-test("a selected row does not bob or resize glyphs", async () => {
+test("the Linux row keeps real glyphs with a fill mask and no automatic bounce", async () => {
   const frames = new FakeFrames();
   const clock = new PlaybackClock(frames);
   const line = { startTime: 1000, text: "م", syllables: [{ text: "م", startTime: 1000, endTime: 1100 }] };
   clock.setPlayback(1050, true);
   clock.setEnabled(true);
   let renderer!: ReactTestRenderer;
-  await act(() => { renderer = create(<KaraokeLyrics line={line} clock={clock} isActive={true} {...auxiliary} />); });
+  await act(() => { renderer = create(<KaraokeLyrics flatGlyphs line={line} clock={clock} isActive={true} {...auxiliary} />); });
   const activeTree = JSON.stringify(renderer.toJSON());
+  assert.ok(activeTree.includes("has-flat-glyphs"));
+  assert.ok(activeTree.includes('"data-karaoke-fill":"م"'));
   assert.ok(!activeTree.includes("is-bouncing"));
   assert.ok(!activeTree.includes("--karaoke-bounce"));
   await act(() => frames.advance(20));

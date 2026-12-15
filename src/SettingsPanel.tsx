@@ -1,3 +1,4 @@
+import { isLinuxHost } from "./platform";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { invoke } from "@tauri-apps/api/core";
@@ -34,7 +35,8 @@ const strings = {
         originalLyrics: "원어 가사",
         originalLyricsDesc: "원본 언어로 된 가사 표시",
         karaokeLyrics: "노래방 효과",
-        karaokeLyricsDesc: "음절 타이밍에 맞춰 가사를 채웁니다",
+        karaokeLyricsDesc: "음절 타이밍에 맞춰 가사를 채우고 통통 튀는 효과 표시",
+        karaokeLinuxDesc: "음절 타이밍에 맞춰 가사를 채웁니다",
         phoneticLyrics: "발음 가사",
         phoneticLyricsDesc: "로마자 또는 발음 표기 표시",
         translationLyrics: "번역 가사",
@@ -151,7 +153,7 @@ const strings = {
         hideWhenPaused: "일시정지 시 숨기기",
         hideWhenPausedDesc: "음악이 멈추면 오버레이 숨김",
         hideInFullscreen: "전체 화면 앱 실행 중 숨기기",
-        hideInFullscreenDesc: "게임이나 전체 화면 동영상이 같은 모니터 앞에 있으면 오버레이를 숨깁니다. 게임의 프레임 생성(DLSS FG, AFMF)이 켜지도록 화면에서 완전히 빠집니다. (Windows, Linux/X11)",
+        hideInFullscreenDesc: "게임이나 전체 화면 동영상이 같은 모니터 앞에 있으면 오버레이를 숨깁니다. 게임의 프레임 생성(DLSS FG, AFMF)이 켜지도록 화면에서 완전히 빠집니다. (Windows)",
         hoverAppearance: "마우스 오버 시 표시",
         hoverAppearanceDesc: "잠긴 오버레이에 마우스를 올렸을 때 표시 방식",
         hoverTransparent: "투명",
@@ -274,7 +276,8 @@ const strings = {
         originalLyrics: "Original Lyrics",
         originalLyricsDesc: "Display lyrics in original language",
         karaokeLyrics: "Karaoke Effect",
-        karaokeLyricsDesc: "Fill lyrics in time with syllable timing",
+        karaokeLyricsDesc: "Fill and bounce lyrics using syllable timing",
+        karaokeLinuxDesc: "Fill lyrics in time with syllable timing",
         phoneticLyrics: "Phonetic Lyrics",
         phoneticLyricsDesc: "Display romanization or pronunciation",
         translationLyrics: "Translation",
@@ -391,7 +394,7 @@ const strings = {
         hideWhenPaused: "Hide When Paused",
         hideWhenPausedDesc: "Hide overlay when music is paused",
         hideInFullscreen: "Hide While a Full-Screen App Runs",
-        hideInFullscreenDesc: "Hide the overlay while a game or full-screen video is in front on the same monitor. It leaves the screen entirely, so frame generation (DLSS FG, AFMF) can work. (Windows, Linux/X11)",
+        hideInFullscreenDesc: "Hide the overlay while a game or full-screen video is in front on the same monitor. It leaves the screen entirely, so frame generation (DLSS FG, AFMF) can work. (Windows)",
         hoverAppearance: "Appearance on Hover",
         hoverAppearanceDesc: "How the locked overlay appears while the mouse is over it",
         hoverTransparent: "Transparent",
@@ -1070,7 +1073,7 @@ export default function SettingsPanel({
                                 <SettingItem label={t.originalLyrics} description={t.originalLyricsDesc}>
                                     <Toggle checked={settings.showOriginal} onChange={(v) => update("showOriginal", v)} />
                                 </SettingItem>
-                                <SettingItem label={t.karaokeLyrics} description={t.karaokeLyricsDesc}>
+                                <SettingItem label={t.karaokeLyrics} description={isLinuxHost() ? t.karaokeLinuxDesc : t.karaokeLyricsDesc}>
                                     <Toggle checked={settings.karaokeEnabled} onChange={(v) => update("karaokeEnabled", v)} />
                                 </SettingItem>
                                 <SettingItem label={t.phoneticLyrics} description={t.phoneticLyricsDesc}>

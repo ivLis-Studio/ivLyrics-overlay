@@ -321,7 +321,22 @@ test("production App playback, bootstrap and supplement regressions", async (t) 
       assert.equal(lastDelay(), 60000);
       await unmount();
     });
-    await t.test("seek revisions, a track change and progress after timeout re-anchor the lyrics", async () => {
+    await t.test("desktop progress still re-anchors short backward reports without a seek revision", async () => {
+      await mount();
+      const uri = "spotify:track:one";
+      await act(() => {
+        progress(1040, true, uri);
+        emit("lyrics-update", { lyricsData: baseLyrics(uri, true) });
+      });
+      assert.ok(markup().includes("현재 번역"));
+      await act(() => progress(960, false, uri));
+      assert.ok(markup().includes("이전 번역"));
+      await unmount();
+    });
+    await t.test("Linux re-anchors seek revisions, track changes and progress after timeout", async (t) => {
+      const desktop = navigator;
+      setGlobal("navigator", { language: "en", languages: ["en"], platform: "Linux x86_64" });
+      t.after(() => setGlobal("navigator", desktop));
       await mount();
       const firstUri = "spotify:track:one";
       const secondUri = "spotify:track:two";

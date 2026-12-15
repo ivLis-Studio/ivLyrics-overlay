@@ -23,12 +23,10 @@ interface GitHubRelease {
 const GITHUB_OWNER = "ivLis-Studio";
 const GITHUB_REPO = "ivLyrics-overlay";
 const CURRENT_VERSION = __APP_VERSION__;
-// navigator.platform is deprecated but still the most reliable synchronous
-// platform check in a Tauri WebView on Linux.
-const IS_LINUX = /linux/i.test(navigator.platform) || /linux/i.test(navigator.userAgent);
 // How long the overlay takes to fade out or in.
 const OVERLAY_FADE_MS = 300;
 import "./App.css";
+import { isLinuxHost } from "./platform";
 import type { TrackInfo, LyricLine, LyricsData, ProgressData, LyricsEvent, ProgressEvent, LatestPayloads, SourceChangeEvent } from "./types";
 import SettingsPanel from "./SettingsPanel";
 import SetupWizard from "./SetupWizard";
@@ -453,10 +451,12 @@ const strings = {
 };
 
 function App() {
+  const linux = isLinuxHost();
   // Check if this is the settings window
   const isSettingsWindow = window.location.search.includes("settings=true");
 
   const [track, setTrack] = useState<TrackInfo | null>(null);
+  const [lyricSession, setLyricSession] = useState(0);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [_isSynced, setIsSynced] = useState<boolean>(true);
   const [playbackClock] = useState(() => new PlaybackClock());
@@ -535,30 +535,21 @@ function App() {
   const nextLineStart = useMemo(() => createNextLineStart(lyrics), [lyrics]);
   const activeLineIndex = useActiveLineIndex(playbackClock, lineLookup);
 
-  // Replay the chosen line transition on the existing lyric box. The old
-  // implementation keyed the box by line index, so React destroyed and
-  // recreated every lyric element just to restart this animation.
-  const firstLyricBoxRef = useRef(true);
+  // Keep overlapping rows mounted on Linux and replay the existing CSS transition.
+  const lastLyricBox = useRef<{ box: HTMLDivElement; type: string } | null>(null);
   useLayoutEffect(() => {
     const box = lyricsBoxRef.current;
-    if (!box) return;
-    if (firstLyricBoxRef.current) {
-      firstLyricBoxRef.current = false;
-      return;
+    if (!linux || !box) return;
+    const previous = lastLyricBox.current;
+    const type = settings.animationType;
+    lastLyricBox.current = { box, type };
+    if (previous?.box !== box || previous.type !== type || type === "none") return;
+    const transition = box.getAnimations?.().find((animation) => "animationName" in animation);
+    if (transition) {
+      transition.currentTime = 0;
+      transition.play();
     }
-    if (settings.animationType === "none" || activeLineIndex < 0) return;
-    const keyframes: Keyframe[] = settings.animationType === "fade"
-      ? [{ opacity: 0 }, { opacity: 1 }]
-      : settings.animationType === "scale"
-        ? [{ opacity: 0, transform: "scale(0.92)" }, { opacity: 1, transform: "scale(1)" }]
-        : [{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "translateY(0)" }];
-    const duration = Number.parseFloat(getComputedStyle(box).getPropertyValue("--anim-duration")) || 300;
-    const easing = settings.animationType === "fade"
-      ? "ease-out"
-      : "cubic-bezier(0.34, 1.56, 0.64, 1)";
-    const animation = box.animate(keyframes, { duration, easing, fill: "both" });
-    return () => animation.cancel();
-  }, [activeLineIndex, settings.animationType]);
+  }, [linux, lyricSession, activeLineIndex, settings.animationType]);
 
   // Get the active lyric line only
   const activeLine = useMemo(() => {
@@ -644,6 +635,7 @@ function App() {
     let progressRevision = 0;
     let liveLyricsTrackUri: string | null = null;
     const trackLyrics = createOverlayTrackLyrics();
+    let displayedTrackKey: string | null = null;
     let lastProgress: ProgressData | null = null;
     let dataTimeout: number | undefined;
     const resetDataTimeout = (heartbeatMs?: number) => {
@@ -659,7 +651,13 @@ function App() {
       }, timeout);
     };
     const applyLyricsData = (lyricsData: LyricsData) => {
-      setTrack(lyricsData.track);
+      const { track, trackUri } = lyricsData;
+      const trackKey = trackUri || JSON.stringify([track.artist, track.album, track.title, track.duration]);
+      if (displayedTrackKey !== trackKey) {
+        displayedTrackKey = trackKey;
+        setLyricSession((session) => session + 1);
+      }
+      setTrack(track);
       // 싱크 데이터가 없는 일반 가사는 표시하지 않음
       if (lyricsData.isSynced) {
         setLyrics(lyricsData.lyrics);
@@ -671,6 +669,7 @@ function App() {
     };
 
     const clearDisplayedLyrics = () => {
+      displayedTrackKey = null;
       setTrack(null);
       setLyrics([]);
       setIsSynced(false);
@@ -691,7 +690,8 @@ function App() {
       if (disposed) return;
       applyTrackLyricsUpdate(trackLyrics.receiveProgress(progressData.trackUri));
       const trackUri = progressData.trackUri || null;
-      const reanchor = !lastProgress
+      // The WebKitGTK path smooths routine progress reports between explicit seeks.
+      const reanchor = !linux || !lastProgress
         || trackUri !== (lastProgress.trackUri || null)
         || (progressData.seekRevision !== undefined && progressData.seekRevision !== lastProgress.seekRevision);
       lastProgress = progressData;
@@ -780,7 +780,7 @@ function App() {
       unlistenProgress.then((fn) => fn());
       unlistenSource.then((fn) => fn());
     };
-  }, [isSettingsWindow, playbackClock]);
+  }, [isSettingsWindow, playbackClock, linux]);
 
   useEffect(() => {
     // Listen for lock state changes from Tray
@@ -919,7 +919,7 @@ function App() {
 
     for (const asset of assets) {
       const name = asset.name.toLowerCase();
-      if (IS_LINUX && name.endsWith(".appimage")) {
+      if (linux && name.endsWith(".appimage")) {
         // Prefer the AppImage for this CPU, but accept the only one available.
         const armAsset = name.includes("aarch64") || name.includes("arm64");
         if (armAsset === isArm) return asset;
@@ -932,7 +932,7 @@ function App() {
       }
     }
 
-    if (IS_LINUX) {
+    if (linux) {
       const appImage = assets.find((asset) => asset.name.toLowerCase().endsWith(".appimage"));
       return appImage || null;
     }
@@ -989,7 +989,7 @@ function App() {
           setUpdateStatus("githubFallback");
           // On Linux the portable build is downloaded manually; do not open a
           // modal on every launch just because upstream published a release.
-          if (!manual && !IS_LINUX) setUpdateModalOpen(true);
+          if (!manual && !linux) setUpdateModalOpen(true);
         } else if (manual) {
           setUpdateStatus("upToDate");
         }
@@ -1001,7 +1001,7 @@ function App() {
         setUpdateStatus("error");
       }
     }
-  }, [checkGitHubRelease, findDownloadAsset, isNewerVersion, settings.language]);
+  }, [checkGitHubRelease, findDownloadAsset, isNewerVersion, linux, settings.language]);
 
   const installUpdate = useCallback(async () => {
     if (!updateRef.current) return;
@@ -1495,7 +1495,6 @@ function App() {
             setIndex: number,
             totalSets: number
           ) => {
-            const lineKey = (part: string) => `${part}-${setIndex}`;
             const originalVisible = settings.showOriginal
               && lyricsElements.includes("original")
               && !!lineInfo.line.text;
@@ -1527,6 +1526,7 @@ function App() {
 
               return (
                 <KaraokeLyrics
+                  flatGlyphs={linux}
                   line={lineInfo.line}
                   clock={playbackClock}
                   isActive={lineInfo.isActive}
@@ -1546,7 +1546,7 @@ function App() {
                     if (!settings.showOriginal || !displayData.main) return null;
                     return (
                       <div
-                        key={lineKey("original")}
+                        key={`original-${lineInfo.index}`}
                         className={`lyric-line original ${hasKaraokeTiming ? "karaoke" : ""} ${activeClass}`}
                       >
                         {renderOriginal()}
@@ -1556,7 +1556,7 @@ function App() {
                     if (embedsVocalAuxiliary || !settings.showPhonetic || !displayData.phonetic) return null;
                     return (
                       <div
-                        key={lineKey("phonetic")}
+                        key={`phonetic-${lineInfo.index}`}
                         className={`lyric-line phonetic ${activeClass}`}
                       >
                         {displayData.phonetic}
@@ -1566,7 +1566,7 @@ function App() {
                     if (embedsVocalAuxiliary || !settings.showTranslation || !displayData.translation || duplicatesVisiblePhonetic) return null;
                     return (
                       <div
-                        key={lineKey("translation")}
+                        key={`translation-${lineInfo.index}`}
                         className={`lyric-line translation ${activeClass}`}
                       >
                         {displayData.translation}
@@ -1583,7 +1583,7 @@ function App() {
             // 세트를 wrapper로 감싸서 간격 적용
             return (
               <div
-                key={`set-${setIndex}`}
+                key={`set-${lineInfo.index}`}
                 className="lyrics-set"
                 style={{
                   marginBottom: isLastSet ? 0 : `${settings.lyricsSetGap}px`,
@@ -1606,7 +1606,7 @@ function App() {
 
           return (
             <div
-              key="lyrics-box"
+              key={linux ? `lyrics-${lyricSession}` : `lyrics-${lyricSession}-${activeLineIndex}`}
               ref={lyricsBoxRef}
               className={`lyrics-box anim-${settings.animationType}`}
             >
