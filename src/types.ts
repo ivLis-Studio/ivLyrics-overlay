@@ -64,6 +64,10 @@ export interface ProgressData {
     trackUri?: string | null;
     position: number;
     isPlaying: boolean;
+    /** Sender's position sample time, in Unix milliseconds. */
+    sampledAtMs?: number;
+    /** Starts at zero and is repeated on every packet after a seek. */
+    seekRevision?: number;
     /** How often the sender repeats unchanged progress, in milliseconds. */
     heartbeatMs?: number;
     duration?: number;

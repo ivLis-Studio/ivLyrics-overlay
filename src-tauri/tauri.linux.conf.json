@@ -1,0 +1,45 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ivlyrics-overlay",
+  "mainBinaryName": "ivlyrics-overlay",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ivLyrics Overlay",
+        "width": 500,
+        "height": 200,
+        "x": 100,
+        "y": 100,
+        "transparent": true,
+        "backgroundColor": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": true,
+        "visible": true,
+        "shadow": false,
+        "focus": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": [
+      "appimage"
+    ],
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "category": "Music",
+    "shortDescription": "Synced lyrics overlay for Spotify",
+    "longDescription": "Keep the current lyric line visible on top of other windows while Spotify plays. ivLyrics Overlay receives synced lyrics and playback position from ivLyrics for PC over a local connection."
+  }
+}

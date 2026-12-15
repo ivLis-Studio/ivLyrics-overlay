@@ -1,6 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { LyricLine } from "./types";
 
+const REPORT_JITTER_MS = 250;
+
 export interface FrameScheduler {
   now(): number;
   request(callback: (now: number) => void): number;
@@ -46,11 +48,21 @@ export class PlaybackClock {
 
   getPosition = () => this.position;
 
-  setPlayback(position: number, playing: boolean) {
-    this.anchor = position;
-    this.anchoredAt = this.scheduler.now();
+  setPlayback(position: number, playing: boolean, reanchor = false) {
+    const now = this.scheduler.now();
+    const current = this.currentPosition(now);
+    const drift = position - current;
+    let next = position;
+    // Ordinary reports can trail the interpolated position slightly, even on
+    // pause. Explicit seeks and new timelines always use the reported anchor.
+    if (!reanchor && this.playing && drift > -REPORT_JITTER_MS
+      && drift < (playing ? REPORT_JITTER_MS : 0)) {
+      next = current;
+    }
+    this.anchor = next;
+    this.anchoredAt = now;
     this.playing = playing;
-    this.publish(position);
+    this.publish(next);
     // A new anchor moves the next line start in time.
     if (!playing || !this.everyFrame) this.cancelFrame();
     this.schedule();
@@ -164,8 +176,8 @@ export function useTimedRowPosition(
   const snapshot = useCallback(() => {
     if (!clock) return fallbackPosition;
     const position = clock.getPosition();
-    // Inactive rows always render pending: fill and bounce ignore their time.
-    // Every selected vocal row keeps its own full singing/release window.
+    // Inactive rows always render pending. Each selected row has its own
+    // singing window, including release time when glyph bounce is enabled.
     if (!isActive) return -Infinity;
     return Math.max(start, Math.min(end, position));
   }, [clock, fallbackPosition, start, end, isActive]);

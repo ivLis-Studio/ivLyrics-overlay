@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -26,6 +26,7 @@ const CURRENT_VERSION = __APP_VERSION__;
 // How long the overlay takes to fade out or in.
 const OVERLAY_FADE_MS = 300;
 import "./App.css";
+import { isLinuxHost } from "./platform";
 import type { TrackInfo, LyricLine, LyricsData, ProgressData, LyricsEvent, ProgressEvent, LatestPayloads, SourceChangeEvent } from "./types";
 import SettingsPanel from "./SettingsPanel";
 import SetupWizard from "./SetupWizard";
@@ -450,10 +451,12 @@ const strings = {
 };
 
 function App() {
+  const linux = isLinuxHost();
   // Check if this is the settings window
   const isSettingsWindow = window.location.search.includes("settings=true");
 
   const [track, setTrack] = useState<TrackInfo | null>(null);
+  const [lyricSession, setLyricSession] = useState(0);
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [_isSynced, setIsSynced] = useState<boolean>(true);
   const [playbackClock] = useState(() => new PlaybackClock());
@@ -483,6 +486,7 @@ function App() {
   const t = strings[settings.language || "ko"];
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const lyricsBoxRef = useRef<HTMLDivElement>(null);
   const shouldAnimateKaraoke = useMemo(
     () => settings.karaokeEnabled && lyrics.some((line) => (
       (Array.isArray(line.syllables) && line.syllables.length > 0)
@@ -531,6 +535,22 @@ function App() {
   const nextLineStart = useMemo(() => createNextLineStart(lyrics), [lyrics]);
   const activeLineIndex = useActiveLineIndex(playbackClock, lineLookup);
 
+  // Keep overlapping rows mounted on Linux and replay the existing CSS transition.
+  const lastLyricBox = useRef<{ box: HTMLDivElement; type: string } | null>(null);
+  useLayoutEffect(() => {
+    const box = lyricsBoxRef.current;
+    if (!linux || !box) return;
+    const previous = lastLyricBox.current;
+    const type = settings.animationType;
+    lastLyricBox.current = { box, type };
+    if (previous?.box !== box || previous.type !== type || type === "none") return;
+    const transition = box.getAnimations?.().find((animation) => "animationName" in animation);
+    if (transition) {
+      transition.currentTime = 0;
+      transition.play();
+    }
+  }, [linux, lyricSession, activeLineIndex, settings.animationType]);
+
   // Get the active lyric line only
   const activeLine = useMemo(() => {
     if (activeLineIndex < 0 || activeLineIndex >= lyrics.length) return null;
@@ -544,7 +564,6 @@ function App() {
   // Senders that announce a heartbeat get a little over two intervals; others
   // keep the original five seconds.
   const [isDataTimedOut, setIsDataTimedOut] = useState(false);
-  const dataTimeoutRef = useRef<number | null>(null);
   const DATA_TIMEOUT_MS = 5000; // 5 seconds
   const MAX_DATA_TIMEOUT_MS = 60000;
 
@@ -608,30 +627,6 @@ function App() {
     return () => playbackClock.setEnabled(false);
   }, [playbackClock, isSettingsWindow, shouldAnimateKaraoke, calculatedOpacity]);
 
-  // Reset data timeout timer
-  const resetDataTimeout = useCallback((heartbeatMs?: number) => {
-    if (dataTimeoutRef.current) {
-      clearTimeout(dataTimeoutRef.current);
-    }
-    setIsDataTimedOut(false);
-    const announced = Number(heartbeatMs);
-    const timeout = Number.isFinite(announced) && announced > 0
-      ? Math.min(MAX_DATA_TIMEOUT_MS, Math.max(DATA_TIMEOUT_MS, announced * 2 + 1000))
-      : DATA_TIMEOUT_MS;
-    dataTimeoutRef.current = window.setTimeout(() => {
-      setIsDataTimedOut(true);
-    }, timeout);
-  }, []);
-
-  // Cleanup timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (dataTimeoutRef.current) {
-        clearTimeout(dataTimeoutRef.current);
-      }
-    };
-  }, []);
-
   // Playback payloads belong only to the overlay, never the settings window.
   useEffect(() => {
     if (isSettingsWindow) return;
@@ -640,8 +635,29 @@ function App() {
     let progressRevision = 0;
     let liveLyricsTrackUri: string | null = null;
     const trackLyrics = createOverlayTrackLyrics();
+    let displayedTrackKey: string | null = null;
+    let lastProgress: ProgressData | null = null;
+    let dataTimeout: number | undefined;
+    const resetDataTimeout = (heartbeatMs?: number) => {
+      window.clearTimeout(dataTimeout);
+      setIsDataTimedOut(false);
+      const announced = Number(heartbeatMs);
+      const timeout = Number.isFinite(announced) && announced > 0
+        ? Math.min(MAX_DATA_TIMEOUT_MS, Math.max(DATA_TIMEOUT_MS, announced * 2 + 1000))
+        : DATA_TIMEOUT_MS;
+      dataTimeout = window.setTimeout(() => {
+        lastProgress = null;
+        setIsDataTimedOut(true);
+      }, timeout);
+    };
     const applyLyricsData = (lyricsData: LyricsData) => {
-      setTrack(lyricsData.track);
+      const { track, trackUri } = lyricsData;
+      const trackKey = trackUri || JSON.stringify([track.artist, track.album, track.title, track.duration]);
+      if (displayedTrackKey !== trackKey) {
+        displayedTrackKey = trackKey;
+        setLyricSession((session) => session + 1);
+      }
+      setTrack(track);
       // 싱크 데이터가 없는 일반 가사는 표시하지 않음
       if (lyricsData.isSynced) {
         setLyrics(lyricsData.lyrics);
@@ -653,6 +669,7 @@ function App() {
     };
 
     const clearDisplayedLyrics = () => {
+      displayedTrackKey = null;
       setTrack(null);
       setLyrics([]);
       setIsSynced(false);
@@ -672,9 +689,15 @@ function App() {
     const applyProgressData = (progressData: ProgressData) => {
       if (disposed) return;
       applyTrackLyricsUpdate(trackLyrics.receiveProgress(progressData.trackUri));
+      const trackUri = progressData.trackUri || null;
+      // The WebKitGTK path smooths routine progress reports between explicit seeks.
+      const reanchor = !linux || !lastProgress
+        || trackUri !== (lastProgress.trackUri || null)
+        || (progressData.seekRevision !== undefined && progressData.seekRevision !== lastProgress.seekRevision);
+      lastProgress = progressData;
 
-      // A repeated position can be a seek or the start of a different track.
-      playbackClock.setPlayback(progressData.position, progressData.isPlaying);
+      // A seek or sender handoff can repeat the previous reported position.
+      playbackClock.setPlayback(progressData.position, progressData.isPlaying, reanchor);
       setIsPlaying(progressData.isPlaying);
       if (progressData.remaining !== undefined) {
         setRemaining(progressData.remaining);
@@ -714,6 +737,7 @@ function App() {
       lyricsRevision++;
       progressRevision++;
       liveLyricsTrackUri = lyricsData?.trackUri || null;
+      lastProgress = null;
       trackLyrics.reset();
       clearDisplayedLyrics();
       if (progressData) {
@@ -751,11 +775,12 @@ function App() {
 
     return () => {
       disposed = true;
+      window.clearTimeout(dataTimeout);
       unlistenLyrics.then((fn) => fn());
       unlistenProgress.then((fn) => fn());
       unlistenSource.then((fn) => fn());
     };
-  }, [isSettingsWindow, playbackClock, resetDataTimeout]);
+  }, [isSettingsWindow, playbackClock, linux]);
 
   useEffect(() => {
     // Listen for lock state changes from Tray
@@ -890,15 +915,26 @@ function App() {
     const platform = navigator.platform.toLowerCase();
     const isMac = platform.includes("mac");
     const isWindows = platform.includes("win");
+    const isArm = /aarch64|arm64/i.test(navigator.userAgent);
 
     for (const asset of assets) {
       const name = asset.name.toLowerCase();
+      if (linux && name.endsWith(".appimage")) {
+        // Prefer the AppImage for this CPU, but accept the only one available.
+        const armAsset = name.includes("aarch64") || name.includes("arm64");
+        if (armAsset === isArm) return asset;
+      }
       if (isWindows && (name.endsWith(".exe") || name.includes("windows") && name.endsWith(".zip"))) {
         return asset;
       }
       if (isMac && (name.endsWith(".dmg") || name.endsWith(".app.tar.gz"))) {
         return asset;
       }
+    }
+
+    if (linux) {
+      const appImage = assets.find((asset) => asset.name.toLowerCase().endsWith(".appimage"));
+      return appImage || null;
     }
 
     // Fallback: return first exe or dmg found
@@ -951,7 +987,9 @@ function App() {
           }
 
           setUpdateStatus("githubFallback");
-          if (!manual) setUpdateModalOpen(true);
+          // On Linux the portable build is downloaded manually; do not open a
+          // modal on every launch just because upstream published a release.
+          if (!manual && !linux) setUpdateModalOpen(true);
         } else if (manual) {
           setUpdateStatus("upToDate");
         }
@@ -963,7 +1001,7 @@ function App() {
         setUpdateStatus("error");
       }
     }
-  }, [checkGitHubRelease, findDownloadAsset, isNewerVersion, settings.language]);
+  }, [checkGitHubRelease, findDownloadAsset, isNewerVersion, linux, settings.language]);
 
   const installUpdate = useCallback(async () => {
     if (!updateRef.current) return;
@@ -1488,6 +1526,7 @@ function App() {
 
               return (
                 <KaraokeLyrics
+                  flatGlyphs={linux}
                   line={lineInfo.line}
                   clock={playbackClock}
                   isActive={lineInfo.isActive}
@@ -1567,7 +1606,8 @@ function App() {
 
           return (
             <div
-              key={`lyrics-${activeLineIndex}`}
+              key={linux ? `lyrics-${lyricSession}` : `lyrics-${lyricSession}-${activeLineIndex}`}
+              ref={lyricsBoxRef}
               className={`lyrics-box anim-${settings.animationType}`}
             >
               {allLyricsSets}
@@ -1626,6 +1666,8 @@ function App() {
               {updateStatus === "checking" && t.checking}
               {updateStatus === "available" &&
                 t.updateAvailable.replace("{version}", updateVersion)}
+              {updateStatus === "githubFallback" &&
+                t.updateAvailable.replace("{version}", updateVersion)}
               {updateStatus === "upToDate" && t.upToDate}
               {updateStatus === "downloading" && t.downloading}
               {updateStatus === "error" && `${t.errorParams}: ${updateError}`}
@@ -1641,6 +1683,35 @@ function App() {
                   </button>
                   <button className="update-btn primary" onClick={installUpdate}>
                     {t.install}
+                  </button>
+                </>
+              )}
+              {updateStatus === "githubFallback" && (
+                <>
+                  <button
+                    className="update-btn secondary"
+                    onClick={() => setUpdateModalOpen(false)}
+                  >
+                    {t.cancel}
+                  </button>
+                  {githubDownloadUrl && (
+                    <button
+                      className="update-btn primary"
+                      onClick={() => openUrl(githubDownloadUrl)}
+                    >
+                      {t.directDownload}
+                    </button>
+                  )}
+                  <button
+                    className="update-btn secondary"
+                    onClick={() =>
+                      openUrl(
+                        githubReleaseUrl ||
+                          `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
+                      )
+                    }
+                  >
+                    {t.downloadPage}
                   </button>
                 </>
               )}
