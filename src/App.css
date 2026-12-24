@@ -121,7 +121,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--section-gap, 8px);
-  padding: var(--spacing-md);
+  padding: var(--padding, var(--spacing-md));
   cursor: default;
   transition: opacity var(--transition-normal), background var(--transition-normal);
   overflow: visible;
@@ -286,8 +286,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.24em;
-  padding-block: 0.08em;
+  gap: var(--line-gap, 6px);
 }
 
 .align-left .karaoke-stack {
@@ -302,7 +301,6 @@ body {
   display: block;
   width: 100%;
   overflow: visible;
-  padding-block: 0.03em;
 }
 
 .karaoke-part.background {
@@ -315,19 +313,28 @@ body {
   font-style: italic;
 }
 
+/* The glyph bleed is only there for painting. Layout containment keeps it from
+   making the overlay window scrollable. */
 .karaoke-line {
   display: block;
   width: 100%;
   max-width: 100%;
+  contain: layout;
   --karaoke-glyph-bleed-x: 0.16em;
+  --karaoke-glyph-bleed-y: 0.5em;
   letter-spacing: var(--original-letter-spacing, 0);
-  line-height: 1.38;
   color: var(--lyrics-color-inactive, var(--text-color, #ffffff));
   overflow: visible;
   filter: var(--karaoke-text-drop-shadow, none);
   text-shadow: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Only the current line has a part that is still to be sung. Every other line
+   keeps its full colour and leaves fading to .lyric-line.inactive. */
+.karaoke-line:not(.is-active) {
+  --lyrics-color-inactive: var(--lyrics-color-active, var(--active-color, #1db954));
 }
 
 .karaoke-line.is-text-run {
@@ -351,12 +358,16 @@ body {
   overflow: visible;
 }
 
+/* The fill is clipped to the glyph box, which a small line height makes shorter
+   than the glyph. The bleed enlarges the box without moving any text. */
 .karaoke-char,
 .karaoke-text-run-segment {
   display: inline-block;
   white-space: pre-wrap;
   padding-inline: var(--karaoke-glyph-bleed-x, 0.16em);
   margin-inline: calc(var(--karaoke-glyph-bleed-x, 0.16em) * -1);
+  padding-block: var(--karaoke-glyph-bleed-y, 0.5em);
+  margin-block: calc(var(--karaoke-glyph-bleed-y, 0.5em) * -1);
   color: var(--lyrics-color-inactive, var(--text-color, #ffffff));
   filter: none;
   text-shadow: none;
@@ -377,13 +388,16 @@ body {
   transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Sung glyphs are ordinary text. Painting them through background-clip: text
+   makes them look thinner than the rest of the line. The clip stays so that a
+   background from custom CSS cannot appear as a box behind the glyph. */
 .karaoke-char--done,
-.karaoke-text-run-segment--done {
-  color: transparent;
-  background-color: var(--lyrics-color-active, var(--active-color, #1db954));
+.karaoke-text-run-segment--done,
+.karaoke-line.is-complete .karaoke-char,
+.karaoke-line.is-complete .karaoke-text-run-segment {
+  color: var(--lyrics-color-active, var(--active-color, #1db954));
   -webkit-background-clip: text;
   background-clip: text;
-  -webkit-text-fill-color: transparent;
 }
 
 .karaoke-char--active,
@@ -400,16 +414,10 @@ body {
   -webkit-text-fill-color: transparent;
 }
 
-.karaoke-line.has-flat-glyphs .karaoke-char--done,
-.karaoke-line.has-flat-glyphs .karaoke-text-run-segment--done {
-  background: none;
-  color: var(--lyrics-color-active, var(--active-color, #1db954));
-  -webkit-text-fill-color: currentColor;
-}
-
-/* WebKitGTK can lose glyphs that are painted with background-clip: text.
-   Keep the real glyph in the inactive colour and overlay a masked copy for
-   the sung part instead; the line then stays readable at every fill value. */
+/* WebKitGTK can lose glyphs that are painted with background-clip: text, and an
+   outline covers most of such a fill. Keep the real glyph in the inactive
+   colour and overlay a masked copy for the sung part instead; the line then
+   stays readable at every fill value. */
 .karaoke-line.has-flat-glyphs .karaoke-char--active,
 .karaoke-line.has-flat-glyphs .karaoke-text-run-segment--active {
   background: none;
@@ -424,6 +432,7 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
+  padding-block: var(--karaoke-glyph-bleed-y, 0.5em);
   left: var(--karaoke-glyph-bleed-x, 0.16em);
   right: var(--karaoke-glyph-bleed-x, 0.16em);
   color: var(--lyrics-color-active, var(--active-color, #1db954));
@@ -444,24 +453,6 @@ body {
 
 .karaoke-text-run-space {
   white-space: pre-wrap;
-}
-
-.karaoke-line.is-complete .karaoke-char,
-.karaoke-line.is-complete .karaoke-text-run-segment {
-  color: transparent;
-  background-image: none;
-  background-color: var(--lyrics-color-active, var(--active-color, #1db954));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.karaoke-line.has-flat-glyphs.is-complete .karaoke-char,
-.karaoke-line.has-flat-glyphs.is-complete .karaoke-text-run-segment {
-  color: var(--lyrics-color-active, var(--active-color, #1db954));
-  background-image: none;
-  background-color: transparent;
-  -webkit-text-fill-color: currentColor;
 }
 
 .karaoke-part-subline {

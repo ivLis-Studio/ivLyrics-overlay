@@ -94,7 +94,6 @@ export const presets: PresetInfo[] = [
             translationFontSize: 14,
             borderRadius: 4,
             textAlign: "center",
-            padding: 8,
         },
     },
 
@@ -247,7 +246,6 @@ export const presets: PresetInfo[] = [
             translationColor: "#bac2de",
             originalFontSize: 24,
             borderRadius: 16,
-            padding: 16,
         },
     },
 

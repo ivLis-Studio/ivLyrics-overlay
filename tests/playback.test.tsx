@@ -183,6 +183,42 @@ test("the Linux row keeps real glyphs with a fill mask and no automatic bounce",
   await act(() => renderer.unmount());
 });
 
+test("an outlined row adds the fill overlay to the desktop markup and changes nothing else", () => {
+  for (const [name, line] of Object.entries(fixtures)) for (const position of positions) {
+    const render = (outlined: boolean) => renderToStaticMarkup(
+      <KaraokeLyrics line={line} position={position} isActive={true} outlined={outlined} {...auxiliary} />
+    );
+    const outlined = render(true);
+    assert.ok(outlined.includes(" has-flat-glyphs") && outlined.includes(" data-karaoke-fill="), `${name}/${position}`);
+    assert.equal(outlined.replace(/ has-flat-glyphs| data-karaoke-fill="[^"]*"/g, ""), render(false), `${name}/${position}`);
+  }
+});
+
+test("karaoke styles keep the line box, weight and colours of ordinary lyrics", () => {
+  const css = readFileSync(new URL("../src/App.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
+  // Everything declared by the rules that list exactly this selector.
+  const declared = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors]) => selectors.split(",").some((entry) => entry.trim() === selector))
+    .map(([, , body]) => body).join("\n");
+
+  assert.doesNotMatch(declared(".karaoke-line"), /line-height/, "the line height setting is inherited");
+  for (const selector of [".karaoke-stack", ".karaoke-part"]) {
+    assert.doesNotMatch(declared(selector), /padding/, `${selector} does not move the first row`);
+  }
+  assert.match(declared(".karaoke-line:not(.is-active)"), /--lyrics-color-inactive: var\(--lyrics-color-active/,
+    "only the current line has an unsung colour");
+  for (const selector of [".karaoke-char", ".karaoke-text-run-segment"]) {
+    assert.match(declared(`${selector}--done`), /[^-]color: var\(--lyrics-color-active/);
+    assert.doesNotMatch(declared(`${selector}--done`), /transparent/, "sung glyphs are painted as ordinary text");
+    for (const axis of ["inline", "block"]) {
+      const bleed = declared(selector).match(new RegExp(`padding-${axis}: (.+);`))?.[1];
+      assert.ok(bleed && declared(selector).includes(`margin-${axis}: calc(${bleed} * -1);`), `${axis} bleed takes no space`);
+    }
+  }
+  assert.match(declared(".karaoke-line"), /contain: layout/, "the bleed cannot make the window scrollable");
+  assert.match(declared(".overlay-container"), /padding: var\(--padding/);
+});
+
 test("selected duet background keeps filling after the lead finishes its release", async () => {
   const frames = new FakeFrames();
   const clock = new PlaybackClock(frames);
@@ -373,4 +409,3 @@ test("line-timed lyrics move at each line start between the sender's progress re
   assert.equal(createNextLineStart([])(0), Infinity);
   assert.equal(createNextLineStart(lines)(1600), 2100, "a line starting exactly now is not the next one");
 });
-

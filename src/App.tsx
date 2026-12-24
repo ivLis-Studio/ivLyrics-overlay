@@ -49,7 +49,6 @@ const defaultSettings = {
   originalFontSize: 24,
   phoneticFontSize: 14,
   translationFontSize: 16,
-  padding: 12, // Keep property for type compatibility but set fixed default
 
   // Font Weights
   originalFontWeight: "700",
@@ -156,6 +155,9 @@ const defaultSettings = {
   // Layout Customization
   overlayMaxWidth: 0, // px (0 = no limit)
   sectionGap: 8, // gap between track info and lyrics
+  // px between the overlay edge and its content. Up to v1.3.4 presets saved an
+  // unused "padding" value, so this setting has its own name.
+  containerPadding: 12,
 
   customCSS: "",
 };
@@ -1267,15 +1269,17 @@ function App() {
           "--track-info-blur": `${settings.trackInfoBlur}px`,
           // General styling
           "--border-radius": `${settings.borderRadius}px`,
-          "--padding": `${settings.padding}px`,
+          "--padding": `${settings.containerPadding}px`,
           "--line-gap": `${settings.lineGap}px`,
           "--anim-duration": `${settings.animationDuration}ms`,
           // Text effects with colors
+          // The karaoke filter draws the same shadow as --text-shadow. Its blur is a
+          // standard deviation (half the blur radius), and chained shadows add up.
           "--karaoke-text-drop-shadow":
             settings.textShadow === "soft"
-              ? `drop-shadow(0 2px 4px ${hexToRgba(settings.textShadowColor, 0.5)})`
+              ? `drop-shadow(0 2px 2px ${hexToRgba(settings.textShadowColor, 0.5)})`
               : settings.textShadow === "hard"
-                ? `drop-shadow(1px 1px 0 ${settings.textShadowColor}) drop-shadow(-1px -1px 0 ${settings.textShadowColor}) drop-shadow(1px -1px 0 ${settings.textShadowColor}) drop-shadow(-1px 1px 0 ${settings.textShadowColor})`
+                ? `drop-shadow(1px 0 0 ${settings.textShadowColor}) drop-shadow(-1px 0 0 ${settings.textShadowColor}) drop-shadow(0 1px 0 ${settings.textShadowColor}) drop-shadow(0 -1px 0 ${settings.textShadowColor})`
                 : "none",
           "--text-shadow":
             settings.textShadow === "soft"
@@ -1527,6 +1531,7 @@ function App() {
               return (
                 <KaraokeLyrics
                   flatGlyphs={linux}
+                  outlined={settings.textStroke}
                   line={lineInfo.line}
                   clock={playbackClock}
                   isActive={lineInfo.isActive}

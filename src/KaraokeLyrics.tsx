@@ -25,6 +25,8 @@ interface KaraokeVocalRow {
 
 interface KaraokeLyricsProps {
     flatGlyphs?: boolean;
+    /** An outline is painted over a clipped fill, so the fill needs its own copy of the glyph. */
+    outlined?: boolean;
     line: LyricLine;
     position?: number;
     clock?: PlaybackClock;
@@ -325,7 +327,8 @@ const renderTextRun = (
     isActive: boolean,
     isComplete: boolean,
     activeCharIndex: number,
-    flatGlyphs: boolean
+    flatGlyphs: boolean,
+    overlayFill: boolean
 ) => {
     const fillSteps = flatGlyphs ? FLAT_FILL_STEPS : FILL_STEPS;
     return renderSegments.map((segment) => {
@@ -370,7 +373,7 @@ const renderTextRun = (
         return (
             <span
                 className={`karaoke-text-run-segment karaoke-text-run-segment--${state} ${bounce?.active ? "is-bouncing" : ""}`}
-                data-karaoke-fill={flatGlyphs ? segment.text : undefined}
+                data-karaoke-fill={overlayFill ? segment.text : undefined}
                 dir={segment.direction}
                 style={style}
                 key={`segment-${segment.startIndex}`}
@@ -390,6 +393,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
     clock,
     isActive: selected,
     flatGlyphs,
+    outlined,
 }: {
     syllables: LyricSyllable[];
     fallbackText: string;
@@ -399,6 +403,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
     clock?: PlaybackClock;
     isActive: boolean;
     flatGlyphs: boolean;
+    outlined: boolean;
 }) {
     const timedChars = useMemo(
         () => compensateWhitespaceTiming(
@@ -437,7 +442,8 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
     const isActive = selected;
     const isComplete = isActive && position >= endTime;
     const activeCharIndex = flatGlyphs ? -1 : getActiveCharIndex(timedChars, position);
-    const flatClass = flatGlyphs ? " has-flat-glyphs" : "";
+    const overlayFill = flatGlyphs || outlined;
+    const flatClass = overlayFill ? " has-flat-glyphs" : "";
     const textDirection = shape.direction;
 
     if (shape.textRun) {
@@ -446,7 +452,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
                 className={`karaoke-line${flatClass} is-text-run ${textDirection === "rtl" ? "is-rtl" : ""} ${isActive ? "is-active" : ""} ${isComplete ? "is-complete" : ""}`}
                 dir={textDirection === "rtl" ? "ltr" : textDirection}
             >
-                {renderTextRun(shape.segments, position, isActive, isComplete, activeCharIndex, flatGlyphs)}
+                {renderTextRun(shape.segments, position, isActive, isComplete, activeCharIndex, flatGlyphs, overlayFill)}
             </span>
         );
     }
@@ -479,7 +485,7 @@ const TimedKaraokeLine = memo(function TimedKaraokeLine({
             <span
                 className={`karaoke-char karaoke-char--${state} ${bounce?.active ? "is-bouncing" : ""}`}
                 style={style}
-                data-karaoke-fill={flatGlyphs ? charInfo.char : undefined}
+                data-karaoke-fill={overlayFill ? charInfo.char : undefined}
                 key={`char-${index}`}
             >
                 {charInfo.char}
@@ -686,6 +692,7 @@ const normalizeKind = (kind: string) => kind.trim().toLowerCase().replace(/[^a-z
 
 const KaraokeLyrics = memo(function KaraokeLyrics({
     flatGlyphs = false,
+    outlined = false,
     line,
     position,
     clock,
@@ -737,6 +744,7 @@ const KaraokeLyrics = memo(function KaraokeLyrics({
                         >
                             <TimedKaraokeLine
                                 flatGlyphs={flatGlyphs}
+                                outlined={outlined}
                                 syllables={row.syllables}
                                 fallbackText={row.text}
                                 lineStart={line.startTime}
@@ -774,6 +782,7 @@ const KaraokeLyrics = memo(function KaraokeLyrics({
         >
             <TimedKaraokeLine
                 flatGlyphs={flatGlyphs}
+                outlined={outlined}
                 syllables={syllables}
                 fallbackText={line.text}
                 lineStart={line.startTime}

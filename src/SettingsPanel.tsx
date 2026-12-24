@@ -124,7 +124,8 @@ const strings = {
         maxWidth: "최대 너비",
         maxWidthDesc: "오버레이 최대 너비 (0 = 제한 없음)",
         noLimit: "제한 없음",
-        padding: "여백",
+        padding: "오버레이 여백",
+        paddingDesc: "오버레이 가장자리와 내용 사이 간격",
 
         cornersSection: "모서리",
         borderRadius: "모서리 둥글기",
@@ -365,7 +366,8 @@ const strings = {
         maxWidth: "Max Width",
         maxWidthDesc: "Maximum overlay width (0 = no limit)",
         noLimit: "No limit",
-        padding: "Padding",
+        padding: "Overlay Padding",
+        paddingDesc: "Space between the overlay edge and its content",
 
         cornersSection: "Corners",
         borderRadius: "Corner Radius",
@@ -1384,6 +1386,16 @@ export default function SettingsPanel({
                             </SettingSection>
 
                             <SettingSection title={t.spacingSection} delay={50}>
+                                <SettingItem label={t.padding} description={t.paddingDesc} column>
+                                    <Slider
+                                        value={settings.containerPadding}
+                                        onChange={(v) => update("containerPadding", v)}
+                                        min={0}
+                                        max={40}
+                                        step={1}
+                                        suffix={t.px}
+                                    />
+                                </SettingItem>
                                 <SettingItem label={t.sectionGap} description={t.sectionGapDesc} column>
                                     <Slider
                                         value={settings.sectionGap}

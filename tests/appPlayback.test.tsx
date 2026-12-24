@@ -482,6 +482,39 @@ test("production App playback, bootstrap and supplement regressions", async (t) 
       assert.deepEqual(sublines("translation"), ["함께 부르는 번역"], "a hidden stack phonetic must not suppress its matching translation");
       await unmount();
     });
+    await t.test("container padding is a setting of its own and ignores the value v1.3.4 presets saved", async () => {
+      const padding = () => renderer!.root.find((node) => (
+        node.type === "div" && String(node.props.className || "").startsWith("overlay-container")
+      )).props.style["--padding"];
+      await mount({ padding: 16 });
+      assert.equal(padding(), "12px", "an old stored value does not move the lyrics");
+      await updateSettings({ padding: 16, containerPadding: 0 });
+      assert.equal(padding(), "0px");
+      await unmount();
+    });
+    await t.test("karaoke marks only the current line as active and leaves the others to the fade setting", async () => {
+      const around = { lyricsPrevLines: 1, lyricsNextLines: 1 };
+      await mount({ ...around, fadeNonActiveLyrics: true });
+      await act(() => {
+        progress(1500, false);
+        emit("lyrics-update", { lyricsData: { ...baseLyrics(), lyrics: [0, 1000, 2000].map((startTime) => ({
+          startTime, text: "Line", syllables: [{ text: "Line", startTime, endTime: startTime + 900 }],
+        })) } });
+      });
+      const rows = () => renderer!.root.findAll((node) => (
+        node.type === "div" && String(node.props.className || "").startsWith("lyric-line original karaoke")
+      )).map((row) => [
+        row.props.className.split(/\s+/).at(-1),
+        row.findAll((node) => node.type === "span" && /^karaoke-line .*is-active/.test(node.props.className)).length,
+      ]);
+      assert.deepEqual(rows(), [["inactive", 0], ["active", 1], ["inactive", 0]]);
+      await updateSettings({ ...around, fadeNonActiveLyrics: false });
+      assert.deepEqual(rows(), [["active", 0], ["active", 1], ["active", 0]]);
+      assert.ok(!markup().includes("data-karaoke-fill"));
+      await updateSettings({ ...around, textStroke: true });
+      assert.ok(markup().includes("data-karaoke-fill"), "outlined lyrics overlay the fill");
+      await unmount();
+    });
   } finally {
     if (renderer) await act(() => renderer!.unmount());
     for (const [key, descriptor] of originalGlobals) {
