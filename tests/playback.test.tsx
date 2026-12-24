@@ -409,3 +409,9 @@ test("line-timed lyrics move at each line start between the sender's progress re
   assert.equal(createNextLineStart([])(0), Infinity);
   assert.equal(createNextLineStart(lines)(1600), 2100, "a line starting exactly now is not the next one");
 });
+
+test("the setup wizard does not hide lyrics with the sparkle effect", () => {
+  const css = readFileSync(new URL("../src/SetupWizard.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
+  assert.doesNotMatch(css, /\.sparkle(?![-\w])/, "lyrics use this class too");
+  assert.match(css, /\.sparkle-1,/);
+});

@@ -309,7 +309,10 @@
     to { stroke-dashoffset: 0; }
 }
 
-.sparkle {
+/* Lyrics with the "sparkle" effect use the class .sparkle, so it cannot be hidden here. */
+.sparkle-1,
+.sparkle-2,
+.sparkle-3 {
     opacity: 0;
 }
 
